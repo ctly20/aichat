@@ -23,9 +23,9 @@ if errorlevel 1 (
     pause
     exit /b 1
   )
-  set PY=py -3.12
+  set "PY=py -3.12"
 ) else (
-  set PY=py -3.11
+  set "PY=py -3.11"
 )
 
 if not exist .venv (
@@ -33,20 +33,29 @@ if not exist .venv (
   if errorlevel 1 goto failed
 )
 call .venv\Scripts\activate.bat
+if errorlevel 1 goto failed
+
 python -m pip install --upgrade pip
 if errorlevel 1 goto failed
-pip install -r requirements.txt pyinstaller
+python -m pip install -r requirements.txt pyinstaller
 if errorlevel 1 goto failed
 
 python -m compileall -q .
 if errorlevel 1 goto failed
-
-pyinstaller --noconfirm --clean --windowed --name WorldSystem --collect-all PySide6 --collect-all keyring --hidden-import keyring.backends.Windows.WinVaultKeyring main.py
+python -m unittest discover -s tests -v
 if errorlevel 1 goto failed
+
+python -m PyInstaller --noconfirm --clean WorldSystem.spec
+if errorlevel 1 goto failed
+
+if not exist "dist\WorldSystem\WorldSystem.exe" (
+  echo 构建命令已结束，但未找到 dist\WorldSystem\WorldSystem.exe。
+  goto failed
+)
 
 echo.
 echo 构建完成：dist\WorldSystem\WorldSystem.exe
-echo 首次启动后会在 %%LOCALAPPDATA%%\WorldSystem 创建本地数据库。
+echo 程序首次启动后会在 %%LOCALAPPDATA%%\WorldSystem 创建本地数据库。
 pause
 exit /b 0
 
