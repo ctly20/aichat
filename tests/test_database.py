@@ -1,0 +1,221 @@
+import tempfile
+import json
+import unittest
+from pathlib import Path
+from core.database import Database
+from characters.character_manager import CharacterManager
+from world_lore.lore_manager import LoreManager
+from core.world_manager import WorldStateManager
+from core.backup_manager import BackupManager
+from memory.memory_manager import MemoryManager
+from ai.world_analyzer import WorldAnalyzer
+from core.context_builder import ContextBuilder
+from memory.memory_manager import ManualCompressor
+from plugins.plugin_manager import PluginManager
+from ai.api_client import OpenAICompatibleClient
+from ai.prompt_manager import build_messages, SYSTEM_PROMPT
+
+class DatabaseIsolationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "test.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_world_messages_are_isolated(self):
+        worlds = self.db.list_worlds()
+        first = worlds[0]["world_id"]
+        second = self.db.create_world("第二世界", activate=True)
+        self.db.add_message(first, "user", "只属于第一世界")
+        self.db.add_message(second, "user", "只属于第二世界")
+        self.assertEqual([m["content"] for m in self.db.get_messages(first)], ["只属于第一世界"])
+        self.assertEqual([m["content"] for m in self.db.get_messages(second)], ["只属于第二世界"])
+
+    def test_character_core_is_world_scoped(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        second=self.db.create_world("另一个世界",activate=True)
+        manager=CharacterManager(self.db)
+        a=manager.create(first,"艾琳",{"name":"艾琳","age":"18"},{"affection":10})
+        b=manager.create(second,"艾琳",{"name":"艾琳","age":"未知"},{"affection":-10})
+        manager.update_core(first,a,{"name":"艾琳","age":"20","source_priority":"manual"})
+        self.assertEqual(manager.list_world(first)[0]["core"]["age"],"20")
+        self.assertEqual(manager.list_world(second)[0]["core"]["age"],"未知")
+
+    def test_lore_is_world_scoped_and_learning_limited(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        second=self.db.create_world("另一个世界",activate=True)
+        manager=LoreManager(self.db,learned_char_limit=5)
+        lid=manager.add(first,"规则","六个字符内容","hard")
+        self.assertEqual(len(manager.list(second)),0)
+        with self.assertRaises(ValueError): manager.learn(first,lid)
+
+    def test_event_and_world_state_are_isolated(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        second=self.db.create_world("另一个世界",activate=True)
+        state=WorldStateManager(self.db)
+        state.save_state(first,{"current_location":"城堡"})
+        state.create_event(first,{"summary":"第一次见面","participants":[]})
+        self.assertEqual(state.get_state(second)["current_location"],"未知")
+        self.assertEqual(state.list_events(second),[])
+
+    def test_new_world_clones_rules_and_core_but_resets_dynamics(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        lore=LoreManager(self.db); lore.add(first,"世界硬规则","魔法不可逆转死亡","hard")
+        cm=CharacterManager(self.db); cm.create(first,"艾琳",{"name":"艾琳","age":"18"},{"affection":80,"opinion_of_player":"深爱"})
+        second=self.db.create_world("新对话世界",activate=True,source_world_id=first)
+        self.assertEqual(len(lore.list(second)),1)
+        copied=cm.list_world(second)[0]
+        self.assertEqual(copied["core"]["age"],"18")
+        self.assertEqual(copied["dynamic"]["affection"],0)
+        self.assertEqual(copied["dynamic"]["opinion_of_player"],"未知")
+        self.assertEqual(self.db.world_message_count(second),0)
+
+    def test_context_builder_never_includes_other_world_data(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        second=self.db.create_world("隔离世界",activate=True)
+        self.db.add_message(first,"user","第一世界秘密")
+        self.db.add_message(second,"user","第二世界秘密")
+        packet=ContextBuilder(self.db).build(first,32768,2048)
+        combined=json.dumps(packet["sections"],ensure_ascii=False)
+        self.assertIn("第一世界秘密",combined)
+        self.assertNotIn("第二世界秘密",combined)
+
+    def test_long_term_summary_compaction_is_reversible(self):
+        wid=self.db.list_worlds()[0]["world_id"]
+        with self.db.connect() as c:
+            for i in range(21):
+                c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,1,?)",
+                          (f"sum_{i}",wid,json.dumps({"timeline":[f"旧摘要{i}"]}),"[]",f"2026-01-{i+1:02d}"))
+        class FakeAPI:
+            def chat(self,*args,**kwargs):
+                return json.dumps({"world_state":{},"timeline":["合并摘要"],"characters":[],"events":[],"unresolved_hooks":[],"protected_hard_rules":[],"recent_important_quotes":[],"unknowns":[]})
+        manager=MemoryManager(self.db)
+        result=manager.compact_old_summaries(wid,FakeAPI(),{"model_id":"fake","max_output_tokens":2048})
+        with self.db.connect() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) n FROM memory_summaries WHERE world_id=?",(wid,)).fetchone()["n"],12)
+        manager.restore_snapshot(wid,result["rollback_snapshot_id"])
+        with self.db.connect() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) n FROM memory_summaries WHERE world_id=?",(wid,)).fetchone()["n"],21)
+
+    def test_manual_compressor_protects_recent_events_and_can_undo(self):
+        wid=self.db.list_worlds()[0]["world_id"]
+        state=WorldStateManager(self.db)
+        ids=[state.create_event(wid,{"summary":f"事件{i}","participants":[]}) for i in range(4)]
+        class FakeAPI:
+            def chat(self,*args,**kwargs):
+                import json
+                return json.dumps({"world_state":{},"timeline":[],"characters":[],"events":[],"unresolved_hooks":[],"protected_hard_rules":[],"recent_important_quotes":[],"unknowns":[]})
+        compressor=ManualCompressor(self.db,FakeAPI(),{"model_id":"fake"},state)
+        with self.assertRaises(ValueError): compressor.preview(wid,[ids[-1]])
+        preview=compressor.preview(wid,[ids[0]])
+        result=compressor.confirm(preview)
+        with self.db.connect() as c:
+            self.assertEqual(c.execute("SELECT compressed FROM world_events WHERE event_id=?",(ids[0],)).fetchone()["compressed"],1)
+        MemoryManager(self.db).restore_snapshot(wid,result["rollback_snapshot_id"])
+        with self.db.connect() as c:
+            self.assertEqual(c.execute("SELECT compressed FROM world_events WHERE event_id=?",(ids[0],)).fetchone()["compressed"],0)
+
+    def test_plugin_card_and_instance_export_import(self):
+        wid=self.db.list_worlds()[0]["world_id"]
+        manager=PluginManager(self.db)
+        pid=manager.create_character_card("测试角色",{"character_name":"测试角色","personality_profiles":["中好感","低好感"]})
+        cid=manager.install_to_world(wid,pid)
+        path=Path(self.tmp.name)/"plugin_world.json"
+        backup=BackupManager(self.db); backup.export_world(wid,path)
+        imported=backup.import_world(path,"插件导入世界")
+        with self.db.connect() as c:
+            row=c.execute("SELECT COUNT(*) n FROM world_plugin_instances WHERE world_id=?",(imported,)).fetchone()
+            self.assertEqual(row["n"],1)
+            role=c.execute("SELECT COUNT(*) n FROM world_characters WHERE world_id=?",(imported,)).fetchone()
+            self.assertEqual(role["n"],1)
+
+    def test_snapshot_can_undo_compression(self):
+        wid=self.db.list_worlds()[0]["world_id"]
+        event=WorldStateManager(self.db).create_event(wid,{"summary":"旧事件","participants":[]})
+        summary_id="sum_test"
+        with self.db.connect() as c:
+            c.execute("UPDATE world_events SET compressed=1 WHERE world_id=? AND event_id=?",(wid,event))
+            c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,1,'now')",(summary_id,wid,'{}','[]'))
+        snap=MemoryManager(self.db).create_snapshot(wid,"manual_compression_rollback",{"restore_compressed_event_ids":[event],"delete_summary_id":summary_id})
+        MemoryManager(self.db).restore_snapshot(wid,snap)
+        with self.db.connect() as c:
+            self.assertEqual(c.execute("SELECT compressed FROM world_events WHERE event_id=?",(event,)).fetchone()["compressed"],0)
+            self.assertIsNone(c.execute("SELECT 1 FROM memory_summaries WHERE summary_id=?",(summary_id,)).fetchone())
+
+    def test_world_analyzer_respects_manual_priority_and_isolation(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        second=self.db.create_world("第二世界",activate=True)
+        manager=CharacterManager(self.db)
+        cid=manager.create(first,"艾琳",{"name":"艾琳","age":"19","source_priority":"manual"},{"affection":50,"_manual_fields":["affection"]})
+        class FakeAPI:
+            def chat(self,*args,**kwargs):
+                import json
+                return json.dumps({
+                    "characters":[{"name":"艾琳","confidence":0.99,"core":{"name":"艾琳","age":"20"},"dynamic":{"affection":99}}],
+                    "world_state_patch":{"current_time":"第二日","current_location":"城堡","unresolved_hooks":["地下室的秘密"]},
+                    "events":[{"time":"第二日","location":"城堡","participants":["艾琳"],"summary":"艾琳与主角交谈","result":"关系略有变化","state_changes":[],"unresolved_hooks":[]}],
+                    "character_updates":[{"name":"艾琳","affection_delta":8,"opinion_of_player":"开始信任主角"}]
+                },ensure_ascii=False)
+        WorldAnalyzer(self.db,FakeAPI(),{"model_id":"fake"}).analyze(first,"user: hello\nassistant: hi")
+        character=manager.list_world(first)[0]
+        self.assertEqual(character["core"]["age"],"19")
+        self.assertEqual(character["dynamic"]["affection"],50)
+        self.assertEqual(len(WorldStateManager(self.db).list_events(first)),1)
+        self.assertEqual(manager.list_world(second),[])
+
+    def test_database_backup_restore(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        self.db.add_message(first,"user","备份前数据")
+        backup_path=Path(self.tmp.name)/"backup.db"
+        manager=BackupManager(self.db); manager.backup_database(backup_path)
+        self.db.add_message(first,"user","恢复前新增数据")
+        manager.restore_database(backup_path)
+        self.assertEqual(self.db.world_message_count(first),1)
+
+    def test_world_export_import(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        self.db.add_message(first,"user","导出测试")
+        path=Path(self.tmp.name)/"world.json"
+        manager=BackupManager(self.db); manager.export_world(first,path)
+        imported=manager.import_world(path,"导入副本")
+        self.assertEqual(self.db.world_message_count(imported),1)
+
+    def test_openai_compatible_client_formats_request(self):
+        from unittest.mock import patch
+        import io
+        captured={}
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def read(self): return b'{"choices":[{"message":{"content":"ok"}}]}'
+        def fake_urlopen(req,timeout):
+            captured["url"]=req.full_url; captured["payload"]=json.loads(req.data.decode("utf-8")); captured["auth"]=req.headers.get("Authorization")
+            return Response()
+        with patch("urllib.request.urlopen",fake_urlopen):
+            result=OpenAICompatibleClient("https://example.test/v1/","secret").chat("demo",[{"role":"user","content":"hi"}],0.4,128)
+        self.assertEqual(result,"ok")
+        self.assertEqual(captured["url"],"https://example.test/v1/chat/completions")
+        self.assertEqual(captured["payload"]["max_tokens"],128)
+        self.assertEqual(captured["auth"],"Bearer secret")
+
+    def test_fixed_system_prompt_is_last_and_world_data_is_injected(self):
+        messages=build_messages("WORLD_ID=only-this-world",[{"role":"user","content":"hello"}],"模型补充")
+        system=messages[0]["content"]
+        self.assertLess(system.index("模型补充"),system.index("你不是普通AI助手"))
+        self.assertIn("WORLD_ID=only-this-world",system)
+        self.assertEqual(messages[-1]["role"],"user")
+
+    def test_model_config_crud(self):
+        mid = self.db.save_model_config({
+            "display_name": "测试模型", "base_url": "https://example.com/v1/",
+            "model_id": "test-model", "is_default": True
+        })
+        cfg = self.db.get_model_config(mid)
+        self.assertEqual(cfg["base_url"], "https://example.com/v1")
+        self.assertTrue(cfg["is_default"])
+        self.db.delete_model_config(mid)
+        self.assertIsNone(self.db.get_model_config(mid))
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,79 @@
+from PySide6.QtCore import Signal, Qt
+from PySide6.QtWidgets import QLabel, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QPushButton, QToolButton, QMenu, QMessageBox, QInputDialog, QComboBox, QCheckBox
+from characters.character_manager import CharacterManager
+from ui.character_editor import CharacterEditor
+
+class DoubleClickInfo(QToolButton):
+    double_clicked=Signal()
+    def __init__(self):
+        super().__init__(); self.setText("ⓘ"); self.setToolTip("双击打开角色详情")
+    def mouseDoubleClickEvent(self,event):
+        self.double_clicked.emit(); event.accept()
+
+class CharacterPanel(QWidget):
+    system_notice=Signal(str)
+    def __init__(self,db,parent=None):
+        super().__init__(parent); self.db=db; self.world_id=None
+        layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
+        title=QLabel("☷  角色信息"); layout.addWidget(title)
+        self.search=QLineEdit(); self.search.setPlaceholderText("搜索角色……"); self.search.textChanged.connect(self.refresh); layout.addWidget(self.search)
+        self.group_filter=QComboBox(); self.group_filter.addItem("全部分组"); self.group_filter.currentIndexChanged.connect(self.refresh); layout.addWidget(self.group_filter)
+        self.show_ignored=QCheckBox("显示已忽略角色"); self.show_ignored.stateChanged.connect(self.refresh); layout.addWidget(self.show_ignored)
+        self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.body=QWidget(); self.rows=QVBoxLayout(self.body); self.rows.addStretch(1)
+        self.scroll.setWidget(self.body); layout.addWidget(self.scroll,1)
+        self.note=QLabel("角色将从当前世界剧情中自动提取。\n双击详情图标编辑档案。"); self.note.setWordWrap(True); layout.addWidget(self.note)
+    def set_world(self,world_id): self.world_id=world_id; self.refresh()
+    def refresh(self):
+        while self.rows.count():
+            item=self.rows.takeAt(0); widget=item.widget()
+            if widget: widget.deleteLater()
+        self.rows.addStretch(1)
+        if not self.world_id: return
+        query=self.search.text().casefold()
+        chars=CharacterManager(self.db).list_world(self.world_id,include_ignored=self.show_ignored.isChecked())
+        current_group=self.group_filter.currentText()
+        groups=sorted({x["core"].get("group","未分组") or "未分组" for x in chars})
+        self.group_filter.blockSignals(True); old=current_group; self.group_filter.clear(); self.group_filter.addItem("全部分组"); self.group_filter.addItems(groups)
+        if old in [self.group_filter.itemText(i) for i in range(self.group_filter.count())]: self.group_filter.setCurrentText(old)
+        self.group_filter.blockSignals(False)
+        current_group=self.group_filter.currentText()
+        for char in chars:
+            if query and query not in char["canonical_name"].casefold(): continue
+            if current_group!="全部分组" and (char["core"].get("group","未分组") or "未分组")!=current_group: continue
+            row=QWidget(); h=QHBoxLayout(row); h.setContentsMargins(5,4,5,4)
+            row.setContextMenuPolicy(Qt.CustomContextMenu)
+            row.customContextMenuRequested.connect(lambda pos,c=char,w=row:self.show_character_menu(w,c,pos))
+            name=QLabel(char["canonical_name"]); h.addWidget(name,1)
+            active=QLabel("● 活跃" if char.get("active",False) else "")
+            h.addWidget(active)
+            info=DoubleClickInfo(); info.double_clicked.connect(lambda checked=False,c=char:self.edit(c)); h.addWidget(info)
+            self.rows.insertWidget(self.rows.count()-1,row)
+        self.note.setText(f"当前世界角色：{len(chars)} 人\n单击姓名不会打开详情；双击详情图标编辑档案。")
+    def show_character_menu(self,row,char,pos):
+        menu=QMenu(self)
+        edit=menu.addAction("编辑角色详情")
+        ignore=menu.addAction("取消忽略" if char.get("ignored") else "忽略此角色")
+        merge=menu.addAction("合并到其他角色")
+        delete=menu.addAction("从当前世界删除")
+        chosen=menu.exec(row.mapToGlobal(pos))
+        manager=CharacterManager(self.db)
+        if chosen==edit: self.edit(char)
+        elif chosen==ignore:
+            manager.ignore(self.world_id,char["character_id"],not bool(char.get("ignored"))); self.refresh()
+        elif chosen==delete:
+            if QMessageBox.question(self,"确认删除","只从当前世界移除此角色，不删除其他世界的人物档案。")==QMessageBox.Yes:
+                manager.delete_from_world(self.world_id,char["character_id"]); self.refresh()
+        elif chosen==merge:
+            others=[x for x in manager.list_world(self.world_id) if x["character_id"]!=char["character_id"]]
+            if not others: QMessageBox.information(self,"无法合并","当前世界没有其他角色。"); return
+            names=[x["canonical_name"] for x in others]
+            name,ok=QInputDialog.getItem(self,"合并角色","选择保留的目标角色：",names,0,False)
+            if ok:
+                keep=next(x for x in others if x["canonical_name"]==name)
+                try: manager.merge(self.world_id,keep["character_id"],char["character_id"]); self.refresh()
+                except Exception as e: QMessageBox.warning(self,"合并失败",str(e))
+    def edit(self,char):
+        dialog=CharacterEditor(self.db,self.world_id,char,self)
+        if dialog.exec():
+            self.system_notice.emit("检测到设定变更，已同步。")
+            self.refresh()

@@ -1,0 +1,44 @@
+import json
+import uuid
+from core.database import now_iso
+
+class WorldStateManager:
+    def __init__(self, db): self.db=db
+
+    def get_state(self, world_id):
+        with self.db.connect() as c:
+            row=c.execute("SELECT state_json,version FROM world_states WHERE world_id=?",(world_id,)).fetchone()
+            return json.loads(row["state_json"]) if row else {
+                "current_time":"未知", "current_location":"未知", "current_scene":"初始场景",
+                "active_factions":[], "active_events":[], "unresolved_hooks":[]
+            }
+
+    def save_state(self, world_id, state):
+        payload=json.dumps(state,ensure_ascii=False)
+        with self.db.connect() as c:
+            c.execute("""INSERT INTO world_states(world_id,state_json,version,updated_at)
+                VALUES(?,?,1,?) ON CONFLICT(world_id) DO UPDATE SET
+                state_json=excluded.state_json,version=world_states.version+1,updated_at=excluded.updated_at""",
+                (world_id,payload,now_iso()))
+
+    def create_event(self, world_id, event):
+        event_id=event.get("event_id") or "event_"+uuid.uuid4().hex[:12]
+        payload=dict(event); payload["event_id"]=event_id
+        with self.db.connect() as c:
+            c.execute("INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) VALUES(?,?,?,?,?)",
+                      (event_id,world_id,json.dumps(payload,ensure_ascii=False),0,now_iso()))
+            for cid in set(payload.get("participants",[])):
+                exists=c.execute("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?",(world_id,cid)).fetchone()
+                if exists:
+                    c.execute("INSERT OR IGNORE INTO character_events(world_id,character_id,event_id) VALUES(?,?,?)",
+                              (world_id,cid,event_id))
+        return event_id
+
+    def list_events(self, world_id, limit=200, include_compressed=True):
+        sql="SELECT event_json FROM world_events WHERE world_id=?"
+        args=[world_id]
+        if not include_compressed: sql+=" AND compressed=0"
+        sql+=" ORDER BY created_at DESC LIMIT ?"; args.append(limit)
+        with self.db.connect() as c:
+            rows=c.execute(sql,args).fetchall()
+        return [json.loads(r["event_json"]) for r in reversed(rows)]

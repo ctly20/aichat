@@ -1,0 +1,150 @@
+import json, sqlite3, shutil, uuid, os
+from pathlib import Path
+from datetime import datetime
+from core.database import Database
+
+WORLD_TABLES={
+    "chat_sessions":"session_id, title, created_at",
+    "chat_messages":"message_id, session_id, role, content, created_at",
+    "world_characters":"character_id, core_json, dynamic_json, active, ignored, confidence, last_seen",
+    "world_lore":"lore_id, title, content, rule_type, learning_status, word_count, priority, created_at, updated_at",
+    "world_states":"state_json, version, updated_at",
+    "world_events":"event_id, event_json, compressed, created_at",
+    "memory_summaries":"summary_id, summary_json, source_event_ids, version, created_at",
+    "memory_snapshots":"snapshot_id, snapshot_json, source, created_at",
+    "world_plugin_instances":"plugin_id, character_id, active_profile, state_json, created_at, updated_at",
+}
+
+class BackupManager:
+    def __init__(self,db): self.db=db
+    def backup_database(self,destination):
+        dest=Path(destination); dest.parent.mkdir(parents=True,exist_ok=True)
+        source=sqlite3.connect(self.db.path); target=sqlite3.connect(dest)
+        try: source.backup(target)
+        finally: target.close(); source.close()
+        return str(dest)
+    def restore_database(self,source_path):
+        source=Path(source_path)
+        if not source.exists(): raise FileNotFoundError(source)
+        if source.resolve()==self.db.path.resolve(): raise ValueError("不能将当前数据库作为恢复来源")
+        check=sqlite3.connect(source)
+        try:
+            result=check.execute("PRAGMA integrity_check").fetchone()[0]
+            has_worlds=check.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worlds'").fetchone()
+            if result!="ok" or not has_worlds: raise ValueError("备份文件损坏或不是世界系统数据库")
+        finally: check.close()
+        stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
+        current_backup=self.db.path.with_name(self.db.path.stem+f"_before_restore_{stamp}"+self.db.path.suffix)
+        if self.db.path.exists(): shutil.copy2(self.db.path,current_backup)
+        temp=self.db.path.with_suffix(self.db.path.suffix+".restore_tmp")
+        shutil.copy2(source,temp)
+        os.replace(temp,self.db.path)
+        # Re-run migrations and validate the restored DB.
+        self.db._init_schema()
+        return str(current_backup) if current_backup.exists() else ""
+    def export_world(self,world_id,destination):
+        with self.db.connect() as c:
+            world=c.execute("SELECT * FROM worlds WHERE world_id=?",(world_id,)).fetchone()
+            if not world: raise ValueError("世界不存在")
+            payload={"format":"WorldSystemWorldExport","version":1,"world":dict(world),"tables":{}}
+            for table,columns in WORLD_TABLES.items():
+                if table in {"chat_sessions","chat_messages","world_characters","world_lore","world_states","world_events","memory_summaries","memory_snapshots","world_plugin_instances"}:
+                    rows=c.execute(f"SELECT {columns} FROM {table} WHERE world_id=?",(world_id,)).fetchall()
+                    payload["tables"][table]=[dict(r) for r in rows]
+            # Include global character entities referenced by this world's local snapshots.
+            ids=[r["character_id"] for r in payload["tables"]["world_characters"]]
+            payload["global_characters"]=[]
+            if ids:
+                marks=",".join("?" for _ in ids)
+                payload["global_characters"]=[dict(r) for r in c.execute(f"SELECT * FROM characters WHERE character_id IN ({marks})",ids).fetchall()]
+                payload["character_events"]=[dict(r) for r in c.execute(f"SELECT character_id,event_id FROM character_events WHERE world_id=? AND character_id IN ({marks})",[world_id,*ids]).fetchall()]
+            plugin_ids=[r["plugin_id"] for r in payload["tables"].get("world_plugin_instances",[])]
+            payload["global_plugins"]=[]
+            if plugin_ids:
+                marks=",".join("?" for _ in plugin_ids)
+                payload["global_plugins"]=[dict(r) for r in c.execute(f"SELECT * FROM plugins WHERE plugin_id IN ({marks})",plugin_ids).fetchall()]
+        Path(destination).write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8")
+        return str(destination)
+    def import_world(self,source_path,new_name=None):
+        payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
+        if payload.get("format")!="WorldSystemWorldExport": raise ValueError("不是有效的世界系统导出文件")
+        new_id=self.db.create_world(new_name or (payload["world"]["name"]+"（导入）"),activate=True)
+        tables=payload.get("tables",{})
+        import_tag=uuid.uuid4().hex[:8]
+        id_map={}
+        with self.db.connect() as c:
+            c.execute("DELETE FROM chat_sessions WHERE world_id=?",(new_id,))
+            for char in payload.get("global_characters",[]):
+                old=char["character_id"]; new="char_import_"+import_tag+"_"+old[-8:]
+                id_map[old]=new
+                c.execute("INSERT OR IGNORE INTO characters(character_id,canonical_name,core_json,core_version,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                          (new,char["canonical_name"],char["core_json"],char["core_version"],char["created_at"],char["updated_at"]))
+            plugin_id_map={}
+            for plugin in payload.get("global_plugins",[]):
+                old=plugin["plugin_id"]; new="plug_import_"+import_tag+"_"+old[-8:]; plugin_id_map[old]=new
+                c.execute("INSERT OR IGNORE INTO plugins(plugin_id,name,plugin_type,definition_json,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                          (new,plugin["name"],plugin["plugin_type"],plugin["definition_json"],plugin["enabled"],plugin["created_at"],plugin["updated_at"]))
+            for row in tables.get("world_characters",[]):
+                c.execute("INSERT OR IGNORE INTO world_characters(world_id,character_id,core_json,dynamic_json,active,ignored,confidence,last_seen) VALUES(?,?,?,?,?,?,?,?)",
+                          (new_id,id_map[row["character_id"]],row["core_json"],row["dynamic_json"],row["active"],row["ignored"],row["confidence"],row["last_seen"]))
+            session_map={}
+            for row in tables.get("chat_sessions",[]):
+                sid="session_import_"+import_tag+"_"+row["session_id"][-8:]; session_map[row["session_id"]]=sid
+                c.execute("INSERT INTO chat_sessions(session_id,world_id,title,created_at) VALUES(?,?,?,?)",(sid,new_id,row["title"],row["created_at"]))
+            if not session_map:
+                from core.database import now_iso
+                sid="session_import_"+import_tag
+                c.execute("INSERT INTO chat_sessions(session_id,world_id,title,created_at) VALUES(?,?,?,?)",(sid,new_id,"主要对话",now_iso()))
+            for row in tables.get("chat_messages",[]):
+                c.execute("INSERT INTO chat_messages(message_id,world_id,session_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
+                          ("msg_import_"+import_tag+"_"+row["message_id"][-8:],new_id,session_map[row["session_id"]],row["role"],row["content"],row["created_at"]))
+            for row in tables.get("world_lore",[]):
+                c.execute("INSERT INTO world_lore(lore_id,world_id,title,content,rule_type,learning_status,word_count,priority,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                          ("lore_import_"+import_tag+"_"+row["lore_id"][-8:],new_id,row["title"],row["content"],row["rule_type"],row["learning_status"],row["word_count"],row["priority"],row["created_at"],row["updated_at"]))
+            for row in tables.get("world_states",[]):
+                c.execute("INSERT OR REPLACE INTO world_states(world_id,state_json,version,updated_at) VALUES(?,?,?,?)",(new_id,row["state_json"],row["version"],row["updated_at"]))
+            event_map={}
+            for row in tables.get("world_events",[]):
+                eid="event_import_"+import_tag+"_"+row["event_id"][-8:]; event_map[row["event_id"]]=eid
+                event_data=json.loads(row["event_json"])
+                event_data["event_id"]=eid
+                event_data["participants"]=[id_map.get(x,x) for x in event_data.get("participants",[])]
+                for change in event_data.get("state_changes",[]):
+                    if isinstance(change,dict) and change.get("character_id") in id_map: change["character_id"]=id_map[change["character_id"]]
+                c.execute("INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) VALUES(?,?,?,?,?)",(eid,new_id,json.dumps(event_data,ensure_ascii=False),row["compressed"],row["created_at"]))
+            summary_map={}
+            state_row=c.execute("SELECT state_json FROM world_states WHERE world_id=?",(new_id,)).fetchone()
+            if state_row:
+                state_data=json.loads(state_row["state_json"])
+                if isinstance(state_data.get("active_events"),list):
+                    state_data["active_events"]=[event_map.get(x,x) if isinstance(x,str) else x for x in state_data["active_events"]]
+                c.execute("UPDATE world_states SET state_json=? WHERE world_id=?",(json.dumps(state_data,ensure_ascii=False),new_id))
+            for row in tables.get("memory_summaries",[]):
+                old_ids=json.loads(row["source_event_ids"] or "[]")
+                new_ids=[event_map[x] for x in old_ids if x in event_map]
+                new_summary_id="sum_import_"+import_tag+"_"+row["summary_id"][-8:]
+                summary_map[row["summary_id"]]=new_summary_id
+                c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,?,?)",
+                          (new_summary_id,new_id,row["summary_json"],json.dumps(new_ids),row["version"],row["created_at"]))
+            for row in tables.get("memory_snapshots",[]):
+                snapshot=json.loads(row["snapshot_json"])
+                if "restore_compressed_event_ids" in snapshot:
+                    snapshot["restore_compressed_event_ids"]=[event_map[x] for x in snapshot["restore_compressed_event_ids"] if x in event_map]
+                if snapshot.get("delete_summary_id") in summary_map:
+                    snapshot["delete_summary_id"]=summary_map[snapshot["delete_summary_id"]]
+                for old_summary in snapshot.get("restore_summaries",[]):
+                    old_summary["summary_id"]=summary_map.get(old_summary["summary_id"],"sum_import_"+import_tag+"_"+old_summary["summary_id"][-8:])
+                    try:
+                        old_ids=json.loads(old_summary["source_event_ids"] or "[]")
+                        old_summary["source_event_ids"]=json.dumps([event_map[x] for x in old_ids if x in event_map])
+                    except Exception: old_summary["source_event_ids"]="[]"
+                c.execute("INSERT INTO memory_snapshots(snapshot_id,world_id,snapshot_json,source,created_at) VALUES(?,?,?,?,?)",
+                          ("snap_import_"+import_tag+"_"+row["snapshot_id"][-8:],new_id,json.dumps(snapshot,ensure_ascii=False),row["source"],row["created_at"]))
+            for row in payload.get("character_events",[]):
+                if row["character_id"] in id_map and row["event_id"] in event_map:
+                    c.execute("INSERT OR IGNORE INTO character_events(world_id,character_id,event_id) VALUES(?,?,?)",(new_id,id_map[row["character_id"]],event_map[row["event_id"]]))
+            for row in tables.get("world_plugin_instances",[]):
+                if row["plugin_id"] in plugin_id_map and row["character_id"] in id_map:
+                    c.execute("INSERT INTO world_plugin_instances(world_id,plugin_id,character_id,active_profile,state_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                              (new_id,plugin_id_map[row["plugin_id"]],id_map[row["character_id"]],row["active_profile"],row["state_json"],row["created_at"],row["updated_at"]))
+        return new_id

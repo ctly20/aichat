@@ -1,0 +1,74 @@
+from PySide6.QtCore import QThread, Signal
+from ai.api_client import OpenAICompatibleClient
+from ai.prompt_manager import build_messages
+from core.context_builder import ContextBuilder
+from ai.secret_store import SecretStore
+
+class ChatWorker(QThread):
+    succeeded = Signal(str, str)
+    analysis_finished = Signal(str)
+    analysis_warning = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, db, world_id, model_config, user_text):
+        super().__init__()
+        self.db = db
+        self.world_id = world_id
+        self.model_config = model_config
+        self.user_text = user_text
+
+    def run(self):
+        try:
+            secret = SecretStore().get_secret(self.model_config["model_config_id"]) or ""
+            client = OpenAICompatibleClient(self.model_config["base_url"], secret)
+            packet = ContextBuilder(self.db).build(
+                self.world_id, self.model_config.get("context_window", 8192),
+                self.model_config.get("max_output_tokens", 2048), model_prompt=self.model_config.get("system_prompt", "")
+            )
+            periodic_check=(self.db.world_message_count(self.world_id)>0 and self.db.world_message_count(self.world_id)%40==0)
+            if packet["usage"]["should_compress"] or periodic_check:
+                try:
+                    from memory.auto_compressor import AutoCompressor
+                    AutoCompressor(self.db, client, self.model_config).run_if_needed(self.world_id, packet["usage"]["ratio"],force=periodic_check)
+                    packet = ContextBuilder(self.db).build(
+                        self.world_id, self.model_config.get("context_window", 8192),
+                        self.model_config.get("max_output_tokens", 2048), model_prompt=self.model_config.get("system_prompt", "")
+                    )
+                except Exception:
+                    # 自动压缩失败不能中断玩家当前回合；原始记录仍完整保留。
+                    pass
+            if packet["usage"]["must_compress"]:
+                # 极端占用时保留最近 6 轮原文，避免请求超过模型上下文；历史原文仍在数据库。
+                packet = ContextBuilder(self.db).build(
+                    self.world_id, self.model_config.get("context_window", 8192),
+                    self.model_config.get("max_output_tokens", 2048), recent_limit=12,
+                    model_prompt=self.model_config.get("system_prompt", "")
+                )
+            if packet["usage"]["ratio"] >= 1:
+                raise ValueError("当前世界硬设定与记忆仍超过模型可用上下文。请更换更大上下文模型或整理世界观条目。")
+            world_sections = {k:v for k,v in packet["sections"].items() if k not in ("recent_dialogue","system_prompt")}
+            messages = build_messages(
+                "\n".join(f"{k}: {v}" for k, v in world_sections.items()),
+                packet["recent_messages"], self.model_config.get("system_prompt", "")
+            )
+            answer = client.chat(
+                self.model_config["model_id"], messages,
+                self.model_config.get("temperature", 0.8),
+                self.model_config.get("max_output_tokens", 2048)
+            ).strip()
+            if not answer:
+                raise ValueError("模型返回了空内容")
+            if not answer.startswith("【系统】"):
+                answer="【系统】世界推进\n"+answer
+            self.succeeded.emit(self.world_id, answer)
+            # 独立的结构化分析任务；失败不影响已经生成的剧情回复。
+            try:
+                from ai.world_analyzer import WorldAnalyzer
+                dialogue = "user: " + self.user_text + "\nassistant: " + answer
+                WorldAnalyzer(self.db, client, self.model_config).analyze(self.world_id, dialogue)
+            except Exception as exc:
+                self.analysis_warning.emit(str(exc)[:500])
+            finally:
+                self.analysis_finished.emit(self.world_id)
+        except Exception as exc:
+            self.failed.emit(str(exc))
