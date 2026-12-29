@@ -1,12 +1,13 @@
 import sys
-from PySide6.QtWidgets import QApplication
-from ui.main_window import MainWindow
-from core.database import Database
 from core.crash_reporter import install_crash_logging
 
 
 def main():
     install_crash_logging()
+    from PySide6.QtWidgets import QApplication
+    from core.database import Database
+    from ui.main_window import MainWindow
+
     app = QApplication(sys.argv)
     app.setApplicationName("世界系统")
     db = Database()
