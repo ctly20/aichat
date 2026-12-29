@@ -105,6 +105,13 @@
 - 本地 llama.cpp 启动时自动读取系统内存与 NVIDIA 可用显存；根据 GGUF 文件大小、显存余量和内存为上下文窗口选择保守值。显存不足时避免强制全量 GPU 卸载，改用 CPU，减少启动时显存溢出；实际运行模式和自动调整原因会显示在状态栏。聊天上下文预算同步使用本次运行的有效窗口，不会覆盖玩家保存的模型配置。
 - llama.cpp 以外的 Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI、vLLM、SGLang、llama-box 等服务仍可按预设连接已有实例；这些服务本身不会被软件自动安装。
 
+## 稳定性与故障诊断（本轮新增）
+- API 客户端会验证模型列表与聊天响应结构；遇到空 choices、空内容、无效 JSON、超时或不支持的 content 类型时，返回明确错误，而不是把异常类型泄漏到界面。
+- API 请求参数在发送前校验模型 ID、温度和最大输出长度；HTTP 错误保留状态码及有限长度的服务端错误说明。
+- 程序启动时初始化 UTF-8 轮转日志，默认写入 `%LOCALAPPDATA%\\WorldSystem\\logs\\worldsystem.log`，单个日志上限 2 MB，最多保留 3 个轮转文件。
+- 未处理的 GUI/Python 异常会写入日志，并在 Qt 界面可用时提示日志位置，便于定位 Windows 实机问题。
+- 新增 API 异常响应、请求参数和崩溃日志专项测试。
+
 ## 尚需继续完善与验证
 - 当前自动状态提取依赖所选模型按 JSON 指令返回；不同模型的结构化遵循能力可能不同。
 - 当前 Token 数为通用字符估算，不是每个供应商的精确 Tokenizer 结果。
