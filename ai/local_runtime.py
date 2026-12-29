@@ -229,7 +229,8 @@ class LocalRuntimeManager:
                         self.log_handle = log
                         self.server_url = base
                         self.current_model_path = str(model)
-                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式") + f"；上下文 {effective_context}；{recommendation[\"reason\"]}"
+                        reason = recommendation["reason"]
+                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式") + f"；上下文 {effective_context}；{reason}"
                     time.sleep(0.5)
                 else:
                     last_error = f"llama-server 启动超时，日志：{log_path}"
