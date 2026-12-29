@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
             return
         self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
         self.send_btn.setEnabled(False)
+        self.model_selector.setEnabled(False)
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
             config.get("context_window", 8192), 9931
@@ -101,10 +102,12 @@ class MainWindow(QMainWindow):
             config["base_url"] = url + "/v1"
             self.db.save_model_config(config)
         self.send_btn.setEnabled(True)
+        self.model_selector.setEnabled(True)
         self.chat_hint.setText(f"本地 AI 已就绪 · {mode} · {url}")
 
     def _on_local_runtime_failed(self, error):
         self.send_btn.setEnabled(True)
+        self.model_selector.setEnabled(True)
         self.chat_hint.setText("本地 AI 启动失败；可在设置中检查模型文件或切换外部服务。")
         QMessageBox.warning(self, "本地 AI 启动失败", error)
 
@@ -416,8 +419,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self,event):
         worker=getattr(self,"worker",None)
-        if worker is not None and worker.isRunning():
-            QMessageBox.information(self,"任务进行中","当前 AI 请求尚未完成，请等待任务结束后再关闭窗口。")
+        runtime_worker=getattr(self,"local_runtime_worker",None)
+        if (worker is not None and worker.isRunning()) or (runtime_worker is not None and runtime_worker.isRunning()):
+            QMessageBox.information(self,"任务进行中","AI 请求或本地模型启动尚未完成，请等待任务结束后再关闭窗口。")
             event.ignore(); return
         self.local_runtime_manager.stop_server()
         event.accept()
