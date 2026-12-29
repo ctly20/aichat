@@ -3,7 +3,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
     QPushButton, QFormLayout, QLineEdit, QDoubleSpinBox, QSpinBox, QCheckBox, QTextEdit,
-    QMessageBox, QWidget, QLabel, QFileDialog, QComboBox)
+    QMessageBox, QWidget, QLabel, QFileDialog, QComboBox, QInputDialog)
 from ai.api_client import OpenAICompatibleClient
 from ai.secret_store import SecretStore
 
@@ -141,7 +141,7 @@ class ModelDialog(QDialog):
 
     def new_model(self):
         self.current_id=None; self.name.clear(); self.model.clear(); self.key.clear()
-        self.provider.setCurrentIndex(1 if self.local_only else 0)
+        self.provider.setCurrentIndex(0)
         self.base.setText("http://127.0.0.1:9931/v1" if self.local_only else "https://api.openai.com/v1")
         self.temp.setValue(.8); self.maxout.setValue(2048); self.context.setValue(8192)
         self.enabled.setChecked(True); self.default.setChecked(not bool(self._visible_configs())); self.prompt.clear()
