@@ -21,7 +21,7 @@ class CharacterPanel(QWidget):
         self.show_ignored=QCheckBox("显示已忽略角色"); self.show_ignored.stateChanged.connect(self.refresh); layout.addWidget(self.show_ignored)
         self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.body=QWidget(); self.rows=QVBoxLayout(self.body); self.rows.addStretch(1)
         self.scroll.setWidget(self.body); layout.addWidget(self.scroll,1)
-        self.note=QLabel("角色将从当前世界剧情中自动提取。\n双击详情图标编辑档案。"); self.note.setWordWrap(True); layout.addWidget(self.note)
+        self.note=QLabel("角色将从当前世界剧情中自动提取。\n单击右侧“编辑”按钮即可修改人物简介和档案。"); self.note.setWordWrap(True); layout.addWidget(self.note)
     def set_world(self,world_id): self.world_id=world_id; self.refresh()
     def refresh(self):
         while self.rows.count():
@@ -46,9 +46,9 @@ class CharacterPanel(QWidget):
             name=QLabel(char["canonical_name"]); h.addWidget(name,1)
             active=QLabel("● 活跃" if char.get("active",False) else "")
             h.addWidget(active)
-            info=DoubleClickInfo(); info.double_clicked.connect(lambda checked=False,c=char:self.edit(c)); h.addWidget(info)
+            info=QPushButton("编辑"); info.setToolTip("打开并编辑人物详细档案"); info.clicked.connect(lambda checked=False,c=char:self.edit(c)); h.addWidget(info)
             self.rows.insertWidget(self.rows.count()-1,row)
-        self.note.setText(f"当前世界角色：{len(chars)} 人\n单击姓名不会打开详情；双击详情图标编辑档案。")
+        self.note.setText(f"当前世界角色：{len(chars)} 人\n单击姓名不会打开详情；单击“编辑”打开人物详情。")
     def show_character_menu(self,row,char,pos):
         menu=QMenu(self)
         edit=menu.addAction("编辑角色详情")

@@ -199,6 +199,54 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(captured["payload"]["max_tokens"],128)
         self.assertEqual(captured["auth"],"Bearer secret")
 
+    def test_local_api_root_is_normalized_and_lists_models(self):
+        from unittest.mock import patch
+        class Response:
+            def __init__(self, body): self.body=body
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def read(self): return self.body
+        captured={}
+        def fake_urlopen(req,timeout):
+            captured["url"]=req.full_url
+            return Response(b'{"data":[{"id":"Qwen-local"},{"id":"another-model"}]}')
+        with patch("urllib.request.urlopen",fake_urlopen):
+            models=OpenAICompatibleClient("http://127.0.0.1:9931","",timeout=5).list_models()
+        self.assertEqual(captured["url"],"http://127.0.0.1:9931/v1/models")
+        self.assertEqual(models,["Qwen-local","another-model"])
+
+    def test_local_api_root_chat_uses_v1_when_omitted(self):
+        from unittest.mock import patch
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self,*args): pass
+            def read(self): return b'{"choices":[{"message":{"content":"ok"}}]}'
+        captured={}
+        def fake_urlopen(req,timeout):
+            captured["url"]=req.full_url
+            return Response()
+        with patch("urllib.request.urlopen",fake_urlopen):
+            result=OpenAICompatibleClient("http://localhost:9931","").chat("local-model",[{"role":"user","content":"hi"}])
+        self.assertEqual(result,"ok")
+        self.assertEqual(captured["url"],"http://localhost:9931/v1/chat/completions")
+
+    def test_manual_character_description_is_persistent_and_protected(self):
+        wid=self.db.list_worlds()[0]["world_id"]
+        manager=CharacterManager(self.db)
+        cid=manager.create(wid,"简介测试角色",{"name":"简介测试角色","description":"手动写入的人物简介","source_priority":"manual"},{"affection":0})
+        class FakeAPI:
+            def chat(self,*args,**kwargs):
+                import json
+                return json.dumps({
+                    "characters":[{"name":"简介测试角色","confidence":0.99,
+                        "core":{"description":"AI试图覆盖的简介","age":"20"},"dynamic":{}}],
+                    "world_state_patch":{},"events":[],"character_updates":[]
+                },ensure_ascii=False)
+        WorldAnalyzer(self.db,FakeAPI(),{"model_id":"fake"}).analyze(wid,"user: test")
+        saved=next(x for x in manager.list_world(wid) if x["character_id"]==cid)
+        self.assertEqual(saved["core"]["description"],"手动写入的人物简介")
+        self.assertNotIn("age",saved["core"])
+
     def test_fixed_system_prompt_is_last_and_world_data_is_injected(self):
         messages=build_messages("WORLD_ID=only-this-world",[{"role":"user","content":"hello"}],"模型补充")
         system=messages[0]["content"]
