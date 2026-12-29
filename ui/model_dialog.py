@@ -3,9 +3,23 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
     QPushButton, QFormLayout, QLineEdit, QDoubleSpinBox, QSpinBox, QCheckBox, QTextEdit,
-    QMessageBox, QWidget, QLabel, QFileDialog)
+    QMessageBox, QWidget, QLabel, QFileDialog, QComboBox)
 from ai.api_client import OpenAICompatibleClient
 from ai.secret_store import SecretStore
+
+PROVIDERS = [
+    ("云端 OpenAI 兼容", "openai_compatible"),
+    ("本地 llama.cpp", "local_llama_cpp"),
+    ("本地 Ollama", "local_ollama"),
+    ("本地 LM Studio", "local_lm_studio"),
+    ("本地自定义兼容接口", "local_openai_compatible"),
+]
+
+PRESETS = {
+    "llama.cpp": ("http://127.0.0.1:9931/v1", "local_llama_cpp"),
+    "Ollama": ("http://127.0.0.1:11434/v1", "local_ollama"),
+    "LM Studio": ("http://127.0.0.1:1234/v1", "local_lm_studio"),
+}
 
 class TestWorker(QThread):
     finished_text = Signal(str)
@@ -19,46 +33,88 @@ class TestWorker(QThread):
         except Exception as e:
             self.failed.emit(str(e))
 
+class ModelsWorker(QThread):
+    loaded = Signal(list)
+    failed = Signal(str)
+    def __init__(self, base_url, key):
+        super().__init__(); self.base_url=base_url; self.key=key
+    def run(self):
+        try:
+            self.loaded.emit(OpenAICompatibleClient(self.base_url,self.key,timeout=12).list_models())
+        except Exception as e:
+            self.failed.emit(str(e))
+
 class ModelDialog(QDialog):
-    def __init__(self, db, parent=None):
+    def __init__(self, db, parent=None, local_only=False):
         super().__init__(parent)
-        self.db=db; self.secret_store=SecretStore(); self.current_id=None
-        self.setWindowTitle("模型管理"); self.resize(900, 600)
+        self.db=db; self.secret_store=SecretStore(); self.current_id=None; self.local_only=local_only
+        self.setWindowTitle("本地 AI 管理" if local_only else "模型管理"); self.resize(920, 640)
         root=QHBoxLayout(self)
         left=QVBoxLayout(); self.list=QListWidget(); self.list.currentItemChanged.connect(self.load_selected)
-        left.addWidget(QLabel("已配置模型")); left.addWidget(self.list,1)
-        add=QPushButton("＋ 添加模型"); add.clicked.connect(self.new_model); left.addWidget(add)
+        left.addWidget(QLabel("已配置本地 AI" if local_only else "已配置模型")); left.addWidget(self.list,1)
+        add=QPushButton("＋ 添加本地 AI" if local_only else "＋ 添加模型"); add.clicked.connect(self.new_model); left.addWidget(add)
         import_btn=QPushButton("导入 JSON 配置"); import_btn.clicked.connect(self.import_config); left.addWidget(import_btn)
-        delete=QPushButton("删除所选模型"); delete.clicked.connect(self.delete_model); left.addWidget(delete)
+        delete=QPushButton("删除所选配置"); delete.clicked.connect(self.delete_model); left.addWidget(delete)
         root.addLayout(left,1)
         formw=QWidget(); form=QFormLayout(formw)
-        self.name=QLineEdit(); self.base=QLineEdit("https://api.openai.com/v1"); self.model=QLineEdit()
-        self.key=QLineEdit(); self.key.setEchoMode(QLineEdit.Password); self.key.setPlaceholderText("输入新密钥；留空则保留已保存密钥")
+        self.name=QLineEdit()
+        self.provider=QComboBox()
+        for label,value in PROVIDERS:
+            if not local_only or value.startswith("local_"): self.provider.addItem(label,value)
+        self.provider.currentIndexChanged.connect(self.on_provider_changed)
+        self.preset=QComboBox(); self.preset.addItem("选择本地服务预设…","")
+        for label in PRESETS: self.preset.addItem(label,label)
+        self.preset.currentIndexChanged.connect(self.apply_preset)
+        self.base=QLineEdit("https://api.openai.com/v1"); self.model=QLineEdit()
+        self.key=QLineEdit(); self.key.setEchoMode(QLineEdit.Password); self.key.setPlaceholderText("本地服务通常可留空；输入新密钥会覆盖已保存密钥")
         self.temp=QDoubleSpinBox(); self.temp.setRange(0,2); self.temp.setSingleStep(.1); self.temp.setValue(.8)
         self.maxout=QSpinBox(); self.maxout.setRange(1,200000); self.maxout.setValue(2048)
         self.context=QSpinBox(); self.context.setRange(1024,2000000); self.context.setValue(8192)
         self.enabled=QCheckBox("启用此模型"); self.enabled.setChecked(True)
         self.default=QCheckBox("设为默认模型")
         self.prompt=QTextEdit(); self.prompt.setPlaceholderText("可选：模型专属补充提示词")
-        form.addRow("显示名称",self.name); form.addRow("Base URL",self.base); form.addRow("模型 ID",self.model)
+        form.addRow("显示名称",self.name); form.addRow("服务类型",self.provider)
+        if local_only: form.addRow("快速预设",self.preset)
+        form.addRow("Base URL",self.base); form.addRow("模型 ID",self.model)
+        self.fetch_models=QPushButton("从服务获取模型列表"); self.fetch_models.clicked.connect(self.fetch_model_list)
+        form.addRow("",self.fetch_models)
         form.addRow("API Key",self.key); form.addRow("温度",self.temp); form.addRow("最大输出 Token",self.maxout)
         form.addRow("上下文窗口",self.context); form.addRow("状态",self.enabled); form.addRow("默认模型",self.default)
         form.addRow("补充系统提示词",self.prompt)
         root.addWidget(formw,3)
         buttons=QHBoxLayout(); self.test=QPushButton("测试连接"); self.test.clicked.connect(self.test_connection)
         save=QPushButton("保存配置"); save.clicked.connect(self.save)
-        buttons.addWidget(self.test); buttons.addStretch(1); buttons.addWidget(save)
-        form.addRow(buttons)
+        buttons.addWidget(self.test); buttons.addStretch(1); buttons.addWidget(save); form.addRow(buttons)
         self.refresh()
 
+    def _visible_configs(self):
+        configs=self.db.list_model_configs()
+        return [c for c in configs if not self.local_only or str(c.get("provider","")).startswith("local_")]
+
     def refresh(self, select_id=None):
-        self.list.clear(); target=select_id
-        for cfg in self.db.list_model_configs():
+        self.list.clear()
+        for cfg in self._visible_configs():
             label=cfg['display_name'] + ("（默认）" if cfg['is_default'] else "") + ("" if cfg['enabled'] else "（已禁用）")
             item=QListWidgetItem(label); item.setData(Qt.UserRole,cfg['model_config_id']); self.list.addItem(item)
-            if cfg['model_config_id']==target: self.list.setCurrentItem(item)
+            if cfg['model_config_id']==select_id: self.list.setCurrentItem(item)
         if self.list.count() and self.list.currentRow()<0: self.list.setCurrentRow(0)
         if not self.list.count(): self.new_model()
+
+    def on_provider_changed(self, index):
+        provider=self.provider.currentData()
+        defaults={"local_llama_cpp":"http://127.0.0.1:9931/v1",
+                  "local_ollama":"http://127.0.0.1:11434/v1",
+                  "local_lm_studio":"http://127.0.0.1:1234/v1"}
+        if provider in defaults and (not self.base.text().strip() or self.base.text().startswith("https://api.openai.com")):
+            self.base.setText(defaults[provider])
+
+    def apply_preset(self,index):
+        preset=self.preset.currentData()
+        if preset not in PRESETS: return
+        url,provider=PRESETS[preset]
+        self.base.setText(url)
+        self.provider.setCurrentIndex(max(0,self.provider.findData(provider)))
+        if not self.name.text().strip(): self.name.setText(preset)
 
     def import_config(self):
         path,_=QFileDialog.getOpenFileName(self,"导入模型配置","","JSON 文件 (*.json)")
@@ -70,11 +126,13 @@ class ModelDialog(QDialog):
             imported=0
             for item in data:
                 cfg={"display_name":item.get("display_name") or item.get("name"),
+                     "provider":item.get("provider","local_openai_compatible" if item.get("local") else "openai_compatible"),
                      "base_url":item.get("base_url"),"model_id":item.get("model_id") or item.get("model"),
                      "enabled":item.get("enabled",True),"is_default":item.get("is_default",False),
                      "temperature":item.get("temperature",0.8),"max_output_tokens":item.get("max_output_tokens",2048),
                      "context_window":item.get("context_window",8192),"system_prompt":item.get("system_prompt","")}
                 if not cfg["display_name"] or not cfg["base_url"] or not cfg["model_id"]: continue
+                if self.local_only and not cfg["provider"].startswith("local_"): continue
                 mid=self.db.save_model_config(cfg)
                 if item.get("api_key"): self.secret_store.set_secret(mid,item["api_key"])
                 imported+=1
@@ -82,9 +140,11 @@ class ModelDialog(QDialog):
         except Exception as e: QMessageBox.warning(self,"导入失败",str(e))
 
     def new_model(self):
-        self.current_id=None; self.name.clear(); self.base.setText("https://api.openai.com/v1"); self.model.clear()
-        self.key.clear(); self.temp.setValue(.8); self.maxout.setValue(2048); self.context.setValue(8192)
-        self.enabled.setChecked(True); self.default.setChecked(not bool(self.db.list_model_configs())); self.prompt.clear()
+        self.current_id=None; self.name.clear(); self.model.clear(); self.key.clear()
+        self.provider.setCurrentIndex(1 if self.local_only else 0)
+        self.base.setText("http://127.0.0.1:9931/v1" if self.local_only else "https://api.openai.com/v1")
+        self.temp.setValue(.8); self.maxout.setValue(2048); self.context.setValue(8192)
+        self.enabled.setChecked(True); self.default.setChecked(not bool(self._visible_configs())); self.prompt.clear()
         self.list.clearSelection()
 
     def load_selected(self, current, previous=None):
@@ -92,17 +152,19 @@ class ModelDialog(QDialog):
         mid=current.data(Qt.UserRole); cfg=self.db.get_model_config(mid)
         if not cfg: return
         self.current_id=mid; self.name.setText(cfg['display_name']); self.base.setText(cfg['base_url'])
-        self.model.setText(cfg['model_id']); self.key.clear(); self.temp.setValue(cfg['temperature'])
-        self.maxout.setValue(cfg['max_output_tokens']); self.context.setValue(cfg['context_window'])
-        self.enabled.setChecked(bool(cfg['enabled'])); self.default.setChecked(bool(cfg['is_default']))
-        self.prompt.setPlainText(cfg['system_prompt'])
+        self.model.setText(cfg['model_id']); self.key.clear()
+        idx=self.provider.findData(cfg.get("provider","openai_compatible"))
+        if idx>=0: self.provider.setCurrentIndex(idx)
+        self.temp.setValue(cfg['temperature']); self.maxout.setValue(cfg['max_output_tokens'])
+        self.context.setValue(cfg['context_window']); self.enabled.setChecked(bool(cfg['enabled']))
+        self.default.setChecked(bool(cfg['is_default'])); self.prompt.setPlainText(cfg['system_prompt'])
 
     def _values(self):
         if not self.name.text().strip() or not self.base.text().strip() or not self.model.text().strip():
             raise ValueError("显示名称、Base URL 和模型 ID 均为必填项")
         if self.maxout.value()>=self.context.value(): raise ValueError("最大输出长度必须小于上下文窗口")
         return {"model_config_id":self.current_id,"display_name":self.name.text().strip(),
-            "base_url":self.base.text().strip(),"model_id":self.model.text().strip(),
+            "provider":self.provider.currentData(),"base_url":self.base.text().strip(),"model_id":self.model.text().strip(),
             "enabled":self.enabled.isChecked(),"is_default":self.default.isChecked(),
             "temperature":self.temp.value(),"max_output_tokens":self.maxout.value(),
             "context_window":self.context.value(),"system_prompt":self.prompt.toPlainText()}
@@ -122,6 +184,27 @@ class ModelDialog(QDialog):
         if QMessageBox.question(self,"确认删除","确定删除该模型配置吗？") != QMessageBox.Yes: return
         self.db.delete_model_config(mid); self.secret_store.delete_secret(mid); self.refresh()
 
+    def fetch_model_list(self):
+        try:
+            key=self.key.text().strip() or self.secret_store.get_secret(self.current_id or "") or ""
+            self.fetch_models.setEnabled(False); self.fetch_models.setText("正在获取…")
+            self.models_worker=ModelsWorker(self.base.text().strip(),key)
+            self.models_worker.loaded.connect(self.models_loaded)
+            self.models_worker.failed.connect(self.models_failed)
+            self.models_worker.start()
+        except Exception as e: self.models_failed(str(e))
+
+    def models_loaded(self, models):
+        self.fetch_models.setEnabled(True); self.fetch_models.setText("从服务获取模型列表")
+        if not models:
+            QMessageBox.information(self,"模型列表","服务没有返回可用模型，请手动填写模型 ID。"); return
+        choice,ok=QInputDialog.getItem(self,"选择模型","请选择服务返回的模型：",models,0,False)
+        if ok: self.model.setText(choice)
+
+    def models_failed(self,error):
+        self.fetch_models.setEnabled(True); self.fetch_models.setText("从服务获取模型列表")
+        QMessageBox.warning(self,"获取模型列表失败",error)
+
     def test_connection(self):
         try:
             cfg=self._values(); key=self.key.text().strip() or self.secret_store.get_secret(self.current_id or "") or ""
@@ -137,8 +220,8 @@ class ModelDialog(QDialog):
         self.test.setEnabled(True); self.test.setText("测试连接")
         QMessageBox.warning(self,"连接失败",error)
     def closeEvent(self,event):
-        worker=getattr(self,"worker",None)
-        if worker is not None and worker.isRunning():
+        workers=[getattr(self,"worker",None),getattr(self,"models_worker",None)]
+        if any(w is not None and w.isRunning() for w in workers):
             QMessageBox.information(self,"任务进行中","当前 AI 请求尚未完成，请等待任务结束后再关闭窗口。")
             event.ignore(); return
         event.accept()
