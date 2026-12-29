@@ -57,6 +57,17 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_merge_preserves_relationships(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        duplicate = self.manager.create(self.world_id, "艾琳（重复）", {"name": "艾琳（重复）"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.set_relationship(self.world_id, duplicate, b, "怀疑", "尚未信任", -20)
+        self.manager.merge(self.world_id, a, duplicate)
+        rels = self.manager.list_relationships(self.world_id, a)
+        self.assertEqual(len(rels), 1)
+        self.assertEqual(rels[0]["from_character_id"], a)
+        self.assertEqual(rels[0]["to_character_id"], b)
+
     def test_relationship_export_import(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
