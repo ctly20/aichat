@@ -192,6 +192,9 @@ class ModelDialog(QDialog):
 
     def on_provider_changed(self, index):
         provider=self.provider.currentData()
+        self.runtime_mode_label.setVisible(provider=="local_llama_cpp")
+        self.runtime_mode.setVisible(provider=="local_llama_cpp")
+        self.on_runtime_mode_changed(self.runtime_mode.currentIndex())
         defaults={value:url for url,value in PRESETS.values()}
         if provider in defaults and (not self.base.text().strip() or self.base.text().startswith("https://api.openai.com")):
             self.base.setText(defaults[provider])
