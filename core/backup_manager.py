@@ -49,7 +49,7 @@ class BackupManager:
             if not world: raise ValueError("世界不存在")
             payload={"format":"WorldSystemWorldExport","version":1,"world":dict(world),"tables":{}}
             for table,columns in WORLD_TABLES.items():
-                if table in {"chat_sessions","chat_messages","world_characters","world_lore","world_states","world_events","memory_summaries","memory_snapshots","world_plugin_instances"}:
+                if table in {"chat_sessions","chat_messages","world_characters","world_lore","world_states","world_events","memory_summaries","memory_entries","memory_snapshots","world_plugin_instances"}:
                     rows=c.execute(f"SELECT {columns} FROM {table} WHERE world_id=?",(world_id,)).fetchall()
                     payload["tables"][table]=[dict(r) for r in rows]
             # Include global character entities referenced by this world's local snapshots.
