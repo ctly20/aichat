@@ -79,6 +79,11 @@ class ChatWorker(QThread):
             except Exception as exc:
                 self.analysis_warning.emit("长期记忆提取未完成：" + str(exc)[:400])
             finally:
+                try:
+                    from core.world_simulation import WorldSimulation
+                    WorldSimulation(self.db).advance(self.world_id, reason="完成一个剧情回合")
+                except Exception as exc:
+                    self.analysis_warning.emit("世界时间推进失败：" + str(exc)[:400])
                 self.analysis_finished.emit(self.world_id)
         except Exception as exc:
             self.failed.emit(str(exc))
