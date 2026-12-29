@@ -11,6 +11,7 @@ from ai.chat_worker import ChatWorker
 from ui.character_panel import CharacterPanel
 from ui.settings_dialog import SettingsDialog
 from ui.compression_dialog import CompressionDialog
+from ui.memory_dialog import MemoryDialog
 from core.context_builder import ContextBuilder
 from core.world_manager import WorldStateManager
 from ui.timeline_dialog import TimelineDialog
@@ -194,6 +195,10 @@ class MainWindow(QMainWindow):
         self.compress_btn.setToolTip("预览旧事件的结构化压缩结果，确认后可撤销")
         self.compress_btn.clicked.connect(self.open_compression)
         left_layout.addWidget(self.compress_btn)
+        self.memory_btn = QPushButton("长期记忆管理")
+        self.memory_btn.setToolTip("查看、编辑、置顶、归档或删除当前世界的长期记忆")
+        self.memory_btn.clicked.connect(self.open_memory)
+        left_layout.addWidget(self.memory_btn)
         splitter.addWidget(left)
 
         # Chat center
@@ -410,7 +415,7 @@ class MainWindow(QMainWindow):
         context_window = int(runtime_context) if runtime_context else model["context_window"]
         packet=ContextBuilder(self.db).build(self.current_world["world_id"],context_window,model["max_output_tokens"],model_prompt=model.get("system_prompt",""))
         u=packet["usage"]
-        labels={"system_prompt":"固定系统提示","world_identity":"世界标识","hard_rules":"硬规则","soft_lore":"软背景","world_state":"世界状态","character_state":"角色动态","plugin_personality":"插件人设","long_term_memory":"长期记忆","recent_events":"近期事件","recent_dialogue":"近期对话"}
+        labels={"system_prompt":"固定系统提示","world_identity":"世界标识","hard_rules":"硬规则","soft_lore":"软背景","world_state":"世界状态","character_state":"角色动态","plugin_personality":"插件人设","long_term_memory":"长期摘要","recalled_memories":"召回记忆","recent_events":"近期事件","recent_dialogue":"近期对话"}
         parts=[]
         for key,label in labels.items():
             value=u["sections"].get(key,0); percent=(value/u["used"]*100) if u["used"] else 0
@@ -424,6 +429,11 @@ class MainWindow(QMainWindow):
     def open_compression(self):
         if not self.current_world: return
         CompressionDialog(self.db,self.current_world["world_id"],self).exec()
+        self.update_usage_label()
+
+    def open_memory(self):
+        if not self.current_world: return
+        MemoryDialog(self.db, self.current_world["world_id"], self).exec()
         self.update_usage_label()
 
     def refresh_model_selector(self):
