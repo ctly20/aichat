@@ -32,8 +32,7 @@ class WorldSimulationTests(unittest.TestCase):
         self.assertEqual(snap["clock"]["day"], 2)
         self.assertEqual(snap["clock"]["minute_of_day"], 0)
         weather = snap["weather"]
-        self.sim.advance(self.world_id, 1440)
-        same_day_weather = self.sim.get_snapshot(self.world_id)["weather"]
+        same_day_weather = self.sim._weather_for_day(self.world_id, 2)
         self.assertEqual(weather["kind"], same_day_weather["kind"])
 
     def test_structured_npc_schedule_respects_manual_locks(self):
