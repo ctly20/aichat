@@ -398,6 +398,7 @@ class MainWindow(QMainWindow):
         if model_id:
             self.db.set_setting("selected_model_id",model_id)
             self.update_usage_label()
+            self._start_runtime_for_config(model_id)
 
     def closeEvent(self,event):
         worker=getattr(self,"worker",None)
