@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
 
 from characters.character_manager import CharacterManager
 
@@ -50,12 +52,11 @@ class CharacterEditor(QDialog):
         intro.setWordWrap(True)
         root.addWidget(intro)
 
-        # 表单内容独立滚动，避免长档案把底部保存按钮挤出屏幕。
         self.scroll_area = QScrollArea(self)
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.scroll_area.setFrameShape(QScrollArea.Shape.StyledPanel)
+        self.scroll_area.setFrameShape(QFrame.Shape.StyledPanel)
 
         self.form_host = QWidget()
         self.form_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -78,7 +79,6 @@ class CharacterEditor(QDialog):
         self.group = QLineEdit(core.get("group", "未分组"))
         self.age = QLineEdit(str(core.get("age", "未知")))
 
-        # 将好感度及关系状态提前，打开详情后无需滚动即可查看和调整。
         self.affection = QDoubleSpinBox()
         self.affection.setRange(-100, 100)
         self.affection.setDecimals(0)
@@ -122,9 +122,7 @@ class CharacterEditor(QDialog):
         self.motivations = self._text_edit(self._list_value(core.get("motivations", [])))
         self.secrets = self._text_edit(self._list_value(core.get("secrets", [])))
         self.behavior_rules = self._text_edit(self._list_value(core.get("behavior_rules", [])))
-        self.other = self._text_edit(
-            str(core.get("other_settings", core.get("other", "")))
-        )
+        self.other = self._text_edit(str(core.get("other_settings", core.get("other", ""))))
 
         self.location = QLineEdit(str(dyn.get("current_location", "未知")))
         self.state = QLineEdit(str(dyn.get("current_state", "未知")))
@@ -206,7 +204,6 @@ class CharacterEditor(QDialog):
         self.scroll_area.setWidget(self.form_host)
         root.addWidget(self.scroll_area, 1)
 
-        # 底部操作栏固定显示，不随上方表单滚动。
         footer = QHBoxLayout()
         shortcut_hint = QLabel("单行输入框按 Enter 保存；多行文本按 Ctrl+Enter 保存")
         shortcut_hint.setWordWrap(True)
@@ -227,7 +224,6 @@ class CharacterEditor(QDialog):
         footer.addWidget(self.sync_button)
         root.addLayout(footer)
 
-        # 单行输入框中的 Enter 直接保存；多行文本框仍可正常输入换行。
         line_edits = [
             self.name, self.group, self.age, self.progress, self.location,
             self.state, self.injuries, self.inventory, self.intention, self.schedule,
