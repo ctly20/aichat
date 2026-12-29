@@ -19,6 +19,9 @@ class CharacterEditor(QDialog):
         self.identity=QTextEdit(str(core.get("identity","")))
         self.relationships=QTextEdit(str(core.get("relationships",core.get("basic_relationship",""))))
         self.other=QTextEdit(str(core.get("other_settings",core.get("other",""))))
+        self.motivations=QTextEdit("、".join(core.get("motivations",[])) if isinstance(core.get("motivations",[]),list) else str(core.get("motivations","")))
+        self.secrets=QTextEdit("、".join(core.get("secrets",[])) if isinstance(core.get("secrets",[]),list) else str(core.get("secrets","")))
+        self.behavior_rules=QTextEdit("、".join(core.get("behavior_rules",[])) if isinstance(core.get("behavior_rules",[]),list) else str(core.get("behavior_rules","")))
         self.affection=QDoubleSpinBox(); self.affection.setRange(-100,100); self.affection.setDecimals(0); self.affection.setValue(float(dyn.get("affection",0) or 0))
         self.opinion=QTextEdit(str(dyn.get("opinion_of_player","未知")))
         self.progress=QLineEdit(str(dyn.get("relationship_progress","未知")))
@@ -39,6 +42,12 @@ class CharacterEditor(QDialog):
         self.injuries=QLineEdit("、".join(str(x) for x in injuries))
         self.inventory=QLineEdit("、".join(str(x) for x in inventory))
         self.experiences=QTextEdit("\n".join(str(x) for x in experiences))
+        self.goals=QTextEdit("、".join(dyn.get("goals",[])) if isinstance(dyn.get("goals",[]),list) else str(dyn.get("goals","")))
+        self.knowledge=QTextEdit("、".join(dyn.get("knowledge",[])) if isinstance(dyn.get("knowledge",[]),list) else str(dyn.get("knowledge","")))
+        self.intention=QLineEdit(str(dyn.get("current_intention","未知")))
+        self.schedule=QLineEdit(str(dyn.get("schedule","未知")))
+        self.autonomy=QCheckBox("允许 AI 根据目标、性格与已知信息推动该 NPC 的独立行动")
+        self.autonomy.setChecked(dyn.get("autonomy_enabled",True) is not False)
         self.timeline=QTextEdit(); self.timeline.setReadOnly(True)
         with self.db.connect() as c:
             rows=c.execute("SELECT e.event_json FROM character_events ce JOIN world_events e ON e.event_id=ce.event_id WHERE ce.world_id=? AND ce.character_id=? ORDER BY e.created_at",(self.world_id,character["character_id"])).fetchall()
@@ -49,7 +58,8 @@ class CharacterEditor(QDialog):
             except Exception: pass
         self.timeline.setPlainText("\n".join(timeline) or "暂无关联事件")
         self.allow_auto=QCheckBox("解除动态字段手动锁定，允许 AI 后续自动更新")
-        for label,widget in [("姓名",self.name),("人物简介",self.description),("分组",self.group),("年龄",self.age),("天赋",self.talents),("性格",self.personality),("身份",self.identity),("关系",self.relationships),("其他设定",self.other),("好感度（-100～100）",self.affection),("对主角的看法",self.opinion),("关系进度",self.progress),("当前人设档位",self.stage),("当前位置",self.location),("当前状态",self.state),("伤势",self.injuries),("物品",self.inventory),("手动补充经历",self.experiences),("事件经历时间线（关联世界事件）",self.timeline)]: form.addRow(label,widget)
+        for label,widget in [("姓名",self.name),("人物简介",self.description),("分组",self.group),("年龄",self.age),("天赋",self.talents),("性格",self.personality),("身份",self.identity),("关系概述",self.relationships),("动机",self.motivations),("秘密（仅作为剧情事实，不自动公开）",self.secrets),("行为准则",self.behavior_rules),("其他设定",self.other),("好感度（-100～100）",self.affection),("对主角的看法",self.opinion),("关系进度",self.progress),("当前人设档位",self.stage),("当前位置",self.location),("当前状态",self.state),("伤势",self.injuries),("物品",self.inventory),("手动补充经历",self.experiences),("长期目标",self.goals),("已知信息",self.knowledge),("当前意图",self.intention),("日程/活动规律",self.schedule),("事件经历时间线（关联世界事件）",self.timeline)]: form.addRow(label,widget)
+        form.addRow("NPC 自主行动",self.autonomy)
         form.addRow("动态更新策略",self.allow_auto)
         root.addWidget(QLabel("核心设定与世界动态分开保存；本次修改只作用于当前世界。")); root.addLayout(form)
         buttons=QHBoxLayout(); buttons.addStretch(1); cancel=QPushButton("取消"); save=QPushButton("保存当前世界")
@@ -62,15 +72,20 @@ class CharacterEditor(QDialog):
               "talents":[x.strip() for x in self.talents.toPlainText().replace("，","、").split("、") if x.strip()],
               "personality":[x.strip() for x in self.personality.toPlainText().replace("，","、").split("、") if x.strip()],
               "identity":self.identity.toPlainText().strip(),"relationships":self.relationships.toPlainText().strip(),
-              "other_settings":self.other.toPlainText().strip(),"source_priority":"manual"}
+              "other_settings":self.other.toPlainText().strip(),"motivations":[x.strip() for x in self.motivations.toPlainText().replace("，","、").split("、") if x.strip()],
+              "secrets":[x.strip() for x in self.secrets.toPlainText().replace("，","、").split("、") if x.strip()],
+              "behavior_rules":[x.strip() for x in self.behavior_rules.toPlainText().replace("，","、").split("、") if x.strip()],"source_priority":"manual"}
         dynamic=dict(self.character["dynamic"]); dynamic.update({"affection":int(self.affection.value()),
             "opinion_of_player":self.opinion.toPlainText().strip(),"relationship_progress":self.progress.text().strip(),"current_personality_stage":self.stage.currentText().strip(),
             "current_location":self.location.text().strip(),"current_state":self.state.text().strip(),
             "injuries":[x.strip() for x in self.injuries.text().split("、") if x.strip()],
             "inventory":[x.strip() for x in self.inventory.text().split("、") if x.strip()],
-            "manual_experiences":[x.strip() for x in self.experiences.toPlainText().splitlines() if x.strip()]})
+            "manual_experiences":[x.strip() for x in self.experiences.toPlainText().splitlines() if x.strip()],
+            "goals":[x.strip() for x in self.goals.toPlainText().replace("，","、").split("、") if x.strip()],
+            "knowledge":[x.strip() for x in self.knowledge.toPlainText().replace("，","、").split("、") if x.strip()],
+            "current_intention":self.intention.text().strip(),"schedule":self.schedule.text().strip(),"autonomy_enabled":self.autonomy.isChecked()})
         original=self.character["dynamic"]
-        editable_fields=["affection","opinion_of_player","relationship_progress","current_personality_stage","current_location","current_state","injuries","inventory","manual_experiences"]
+        editable_fields=["affection","opinion_of_player","relationship_progress","current_personality_stage","current_location","current_state","injuries","inventory","manual_experiences","goals","knowledge","current_intention","schedule","autonomy_enabled"]
         if self.allow_auto.isChecked():
             dynamic["_manual_fields"]=[]
         else:
