@@ -415,7 +415,7 @@ class MainWindow(QMainWindow):
         context_window = int(runtime_context) if runtime_context else model["context_window"]
         packet=ContextBuilder(self.db).build(self.current_world["world_id"],context_window,model["max_output_tokens"],model_prompt=model.get("system_prompt",""))
         u=packet["usage"]
-        labels={"system_prompt":"固定系统提示","world_identity":"世界标识","hard_rules":"硬规则","soft_lore":"软背景","world_state":"世界状态","character_state":"角色动态","plugin_personality":"插件人设","long_term_memory":"长期摘要","recalled_memories":"召回记忆","recent_events":"近期事件","recent_dialogue":"近期对话"}
+        labels={"system_prompt":"固定系统提示","world_identity":"世界标识","hard_rules":"硬规则","soft_lore":"软背景","world_state":"世界状态","character_state":"角色动态","npc_agency":"NPC 行动与人物关系","plugin_personality":"插件人设","long_term_memory":"长期摘要","recalled_memories":"召回记忆","recent_events":"近期事件","recent_dialogue":"近期对话"}
         parts=[]
         for key,label in labels.items():
             value=u["sections"].get(key,0); percent=(value/u["used"]*100) if u["used"] else 0
