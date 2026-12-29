@@ -11,7 +11,7 @@ class CharacterManager:
             c.execute("INSERT INTO world_characters(world_id,character_id,core_json,dynamic_json,confidence,last_seen) VALUES(?,?,?,?,?,?)",(world_id,cid,json.dumps(core or {"name":name.strip()},ensure_ascii=False),json.dumps(dynamic or {},ensure_ascii=False),float(confidence),now))
         return cid
     def list_world(self, world_id, include_ignored=False):
-        sql="SELECT c.character_id,c.canonical_name,wc.core_json,wc.dynamic_json,wc.confidence,wc.last_seen,wc.ignored FROM world_characters wc JOIN characters c ON c.character_id=wc.character_id WHERE wc.world_id=?"
+        sql="SELECT c.character_id,c.canonical_name,wc.core_json,wc.dynamic_json,wc.confidence,wc.last_seen,wc.ignored,wc.active FROM world_characters wc JOIN characters c ON c.character_id=wc.character_id WHERE wc.world_id=?"
         args=[world_id]
         if not include_ignored: sql+=" AND wc.ignored=0"
         sql+=" ORDER BY wc.last_seen DESC"
