@@ -90,3 +90,67 @@ class CharacterManager:
             c.execute("DELETE FROM world_plugin_instances WHERE world_id=? AND character_id=? AND plugin_id IN (SELECT plugin_id FROM world_plugin_instances WHERE world_id=? AND character_id=?)",(world_id,remove_id,world_id,keep_id))
             c.execute("UPDATE world_plugin_instances SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
+
+    def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
+                         description="", strength=0, status="active", source="manual"):
+        relation_type=str(relation_type or "").strip()
+        if not relation_type: raise ValueError("关系类型不能为空")
+        if from_character_id==to_character_id: raise ValueError("角色不能与自己建立关系")
+        try: strength=max(-100,min(100,int(strength)))
+        except (TypeError,ValueError): raise ValueError("关系强度必须为 -100 到 100 的整数")
+        now=now_iso()
+        with self.db.connect() as c:
+            valid=c.execute("""SELECT COUNT(*) n FROM world_characters
+                WHERE world_id=? AND character_id IN (?,?)""",
+                (world_id,from_character_id,to_character_id)).fetchone()["n"]
+            if valid!=2: raise ValueError("关系双方必须都属于当前世界")
+            row=c.execute("""SELECT relationship_id FROM character_relationships
+                WHERE world_id=? AND from_character_id=? AND to_character_id=? AND relation_type=?""",
+                (world_id,from_character_id,to_character_id,relation_type)).fetchone()
+            if row:
+                c.execute("""UPDATE character_relationships SET description=?,strength=?,status=?,source=?,updated_at=?
+                    WHERE relationship_id=?""",(str(description).strip(),strength,str(status),str(source),now,row["relationship_id"]))
+                return row["relationship_id"]
+            rid="rel_"+uuid.uuid4().hex[:12]
+            c.execute("""INSERT INTO character_relationships
+                (relationship_id,world_id,from_character_id,to_character_id,relation_type,description,strength,status,source,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (rid,world_id,from_character_id,to_character_id,relation_type,str(description).strip(),strength,str(status),str(source),now))
+            return rid
+
+    def list_relationships(self, world_id, character_id=None):
+        sql="""SELECT r.*,a.canonical_name AS from_name,b.canonical_name AS to_name
+            FROM character_relationships r
+            JOIN world_characters wa ON wa.world_id=r.world_id AND wa.character_id=r.from_character_id
+            JOIN world_characters wb ON wb.world_id=r.world_id AND wb.character_id=r.to_character_id
+            JOIN characters a ON a.character_id=r.from_character_id
+            JOIN characters b ON b.character_id=r.to_character_id
+            WHERE r.world_id=?"""
+        args=[world_id]
+        if character_id:
+            sql+=" AND (r.from_character_id=? OR r.to_character_id=?)"; args.extend([character_id,character_id])
+        sql+=" ORDER BY r.updated_at DESC"
+        with self.db.connect() as c: return [dict(x) for x in c.execute(sql,args).fetchall()]
+
+    def delete_relationship(self, world_id, relationship_id):
+        with self.db.connect() as c:
+            cur=c.execute("DELETE FROM character_relationships WHERE world_id=? AND relationship_id=?",(world_id,relationship_id))
+            return cur.rowcount==1
+
+    def update_npc_profile(self, world_id, character_id, fields, source="manual"):
+        allowed={"goals","motivations","secrets","knowledge","behavior_rules","current_intention",
+                 "autonomy_enabled","schedule","faction","trust_level"}
+        with self.db.connect() as c:
+            row=c.execute("SELECT core_json,dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
+                          (world_id,character_id)).fetchone()
+            if not row: raise ValueError("当前世界不存在该角色")
+            core=json.loads(row["core_json"]); dynamic=json.loads(row["dynamic_json"])
+            for key,value in fields.items():
+                if key not in allowed: continue
+                target=core if key in {"motivations","secrets","behavior_rules","faction"} else dynamic
+                target[key]=value
+            if source=="manual":
+                dynamic["_npc_manual_fields"]=sorted(set(dynamic.get("_npc_manual_fields",[])) |
+                    {k for k in fields if k in allowed and k not in {"motivations","secrets","behavior_rules","faction"}})
+            c.execute("UPDATE world_characters SET core_json=?,dynamic_json=? WHERE world_id=? AND character_id=?",
+                      (json.dumps(core,ensure_ascii=False),json.dumps(dynamic,ensure_ascii=False),world_id,character_id))
