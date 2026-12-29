@@ -14,9 +14,11 @@ class LocalModelLibraryTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_default_model_directory_is_created(self):
-        path = default_model_directory()
+        from unittest.mock import patch
+        with patch("ai.local_model_manager.APP_DIR", self.root):
+            path = default_model_directory()
         self.assertTrue(path.is_dir())
-        self.assertEqual(path.name, "models")
+        self.assertEqual(path, self.root / "models")
 
     def test_player_selected_directory_is_persisted(self):
         selected = self.root / "my-models"
