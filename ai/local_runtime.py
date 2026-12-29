@@ -30,13 +30,15 @@ def _request(url, timeout=30):
 def _windows_asset(releases, prefer_gpu):
     for release in releases:
         assets = release.get("assets", [])
-        candidates = []
         if prefer_gpu:
-            candidates = [a for a in assets if "bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()]
-        candidates += [a for a in assets if "bin-win-cpu-x64.zip" in a.get("name", "").lower()]
-        if candidates:
-            return release.get("tag_name", "latest"), candidates[0]
-    raise RuntimeErrorDetail("未能从 llama.cpp 官方发布页找到 Windows x64 运行包。")
+            main = next((a for a in assets if "bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()), None)
+            cudart = next((a for a in assets if "cudart-llama-bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()), None)
+            if main and cudart:
+                return release.get("tag_name", "latest"), [main, cudart]
+        cpu = next((a for a in assets if "bin-win-cpu-x64.zip" in a.get("name", "").lower()), None)
+        if cpu:
+            return release.get("tag_name", "latest"), [cpu]
+    raise RuntimeErrorDetail("未能从 llama.cpp 官方发布页找到完整的 Windows x64 运行包。")
 
 
 class LocalRuntimeManager:
@@ -80,42 +82,48 @@ class LocalRuntimeManager:
         except Exception as exc:
             raise RuntimeErrorDetail(f"无法读取 llama.cpp 官方版本信息：{exc}") from exc
 
-        tag, asset = _windows_asset(releases, prefer_gpu)
+        tag, assets = _windows_asset(releases, prefer_gpu)
+        asset = assets[0]
         target = self._runtime_dir(tag, asset["name"])
         server = self._find_server(target)
         if server:
             return server, "cuda" in asset["name"].lower()
 
         self.root.mkdir(parents=True, exist_ok=True)
-        archive = self.root / f"{tag}-{asset['name']}"
+        archives = []
         try:
-            req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=120) as response, archive.open("wb") as output:
-                shutil.copyfileobj(response, output)
-            if archive.stat().st_size < 1024:
-                raise RuntimeErrorDetail("下载的 llama.cpp 运行包不完整。")
             staging = target.with_name(target.name + ".extracting")
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
             staging.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(archive) as bundle:
-                root_resolved = staging.resolve()
-                for member in bundle.infolist():
-                    destination = (staging / member.filename).resolve()
-                    if root_resolved not in destination.parents and destination != root_resolved:
-                        raise RuntimeErrorDetail("运行包包含不安全的文件路径，已停止解压。")
-                bundle.extractall(staging)
+            for download_asset in assets:
+                archive = self.root / f"{tag}-{download_asset['name']}"
+                req = urllib.request.Request(download_asset["browser_download_url"], headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=180) as response, archive.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                if archive.stat().st_size < 1024:
+                    raise RuntimeErrorDetail(f"下载的运行组件不完整：{download_asset['name']}")
+                archives.append(archive)
+                with zipfile.ZipFile(archive) as bundle:
+                    root_resolved = staging.resolve()
+                    for member in bundle.infolist():
+                        destination = (staging / member.filename).resolve()
+                        if root_resolved not in destination.parents and destination != root_resolved:
+                            raise RuntimeErrorDetail("运行包包含不安全的文件路径，已停止解压。")
+                    bundle.extractall(staging)
             server = self._find_server(staging)
             if not server:
                 raise RuntimeErrorDetail("运行包中没有找到 llama-server.exe。")
             if target.exists():
                 shutil.rmtree(target, ignore_errors=True)
             staging.replace(target)
-            archive.unlink(missing_ok=True)
+            for archive in archives:
+                archive.unlink(missing_ok=True)
             server = self._find_server(target)
             return server, "cuda" in asset["name"].lower()
         except Exception as exc:
-            archive.unlink(missing_ok=True)
+            for archive in archives:
+                archive.unlink(missing_ok=True)
             raise RuntimeErrorDetail(f"下载或安装 llama.cpp 运行环境失败：{exc}") from exc
 
     @staticmethod
