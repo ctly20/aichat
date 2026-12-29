@@ -54,6 +54,7 @@ class LocalRuntimeManager:
         self.log_handle = None
         self.current_model_path = None
         self.server_url = "http://127.0.0.1:9931"
+        self.last_recommendation = None
 
     def _runtime_dir(self, tag, asset_name):
         name = asset_name.lower()
@@ -193,6 +194,8 @@ class LocalRuntimeManager:
         effective_context = recommendation["context_window"]
         try:
             server, backend = self._download_runtime(backend)
+            recommendation["backend"] = backend
+            recommendation["gpu_layers"] = 99 if backend in ("cuda", "vulkan") else 0
         except Exception as first_error:
             if backend == "cpu":
                 raise
