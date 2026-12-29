@@ -285,7 +285,7 @@ class ModelDialog(QDialog):
 
     def test_ok(self, text):
         self.test.setEnabled(True); self.test.setText("测试连接")
-        QMessageBox.information(self,"连接成功",f"API 已返回内容：\\n{text[:500]}")
+        QMessageBox.information(self,"连接成功",f"API 已返回内容：\n{text[:500]}")
     def test_fail(self, error):
         self.test.setEnabled(True); self.test.setText("测试连接")
         QMessageBox.warning(self,"连接失败",error)
