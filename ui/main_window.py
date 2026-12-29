@@ -118,6 +118,12 @@ class MainWindow(QMainWindow):
         if config:
             config["base_url"] = url + "/v1"
             self.db.save_model_config(config)
+        recommendation = getattr(self.local_runtime_manager, "last_recommendation", None)
+        if recommendation:
+            self.db.set_setting(
+                "runtime_context_window_" + model_id,
+                recommendation["context_window"],
+            )
         self.send_btn.setEnabled(True)
         self.model_selector.setEnabled(True)
         self.settings_btn.setEnabled(True)
@@ -335,6 +341,9 @@ class MainWindow(QMainWindow):
         if not selected:
             QMessageBox.information(self, "尚未配置模型", "请先点击左上角设置，添加并启用一个模型。")
             return
+        runtime_context = self.db.get_setting("runtime_context_window_" + selected["model_config_id"])
+        if runtime_context:
+            selected["context_window"] = int(runtime_context)
         world_id = self.current_world["world_id"]
         try:
             self.db.add_message(world_id, "user", text)
@@ -397,7 +406,9 @@ class MainWindow(QMainWindow):
         if not model:
             self.usage_label.setText(f"当前世界：{self.current_world['name']}\n尚未配置模型")
             return
-        packet=ContextBuilder(self.db).build(self.current_world["world_id"],model["context_window"],model["max_output_tokens"],model_prompt=model.get("system_prompt",""))
+        runtime_context = self.db.get_setting("runtime_context_window_" + model["model_config_id"])
+        context_window = int(runtime_context) if runtime_context else model["context_window"]
+        packet=ContextBuilder(self.db).build(self.current_world["world_id"],context_window,model["max_output_tokens"],model_prompt=model.get("system_prompt",""))
         u=packet["usage"]
         labels={"system_prompt":"固定系统提示","world_identity":"世界标识","hard_rules":"硬规则","soft_lore":"软背景","world_state":"世界状态","character_state":"角色动态","plugin_personality":"插件人设","long_term_memory":"长期记忆","recent_events":"近期事件","recent_dialogue":"近期对话"}
         parts=[]
