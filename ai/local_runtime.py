@@ -168,7 +168,7 @@ class LocalRuntimeManager:
         except Exception:
             return False
 
-    def start_server(self, model_path, model_alias, context_window=8192, port=9931):
+    def start_server(self, model_path, model_alias, context_window=8192, port=9931, runtime_mode="managed", executable_path=""):
         model = Path(model_path).expanduser().resolve()
         if not model.is_file() or model.suffix.lower() != ".gguf":
             raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
@@ -177,6 +177,11 @@ class LocalRuntimeManager:
             if self.current_model_path == str(model) and self._health(base):
                 return base, "本地模型已在运行"
             self.stop_server()
+        if runtime_mode == "external":
+            if self._health(base):
+                self.server_url = base
+                return base, "已连接玩家手动启动的 llama.cpp 服务"
+            raise RuntimeErrorDetail(f"未检测到外部 llama.cpp 服务：{base}。请先启动 llama-server，或切换为软件自动管理。")
         if self._health(base):
             return base, "检测到已有本地模型服务"
         if not self._port_available(port):
@@ -192,21 +197,30 @@ class LocalRuntimeManager:
         self.last_recommendation = recommendation
         backend = recommendation["backend"]
         effective_context = recommendation["context_window"]
-        try:
-            server, backend = self._download_runtime(backend)
-            recommendation["backend"] = backend
-            recommendation["gpu_layers"] = 99 if backend in ("cuda", "vulkan") else 0
-        except Exception as first_error:
-            if backend == "cpu":
-                raise
-            server, backend = self._download_runtime("cpu")
-            recommendation["backend"] = "cpu"
-            recommendation["gpu_layers"] = 0
-            recommendation["reason"] += " GPU 运行包准备失败，已回退 CPU：" + str(first_error)
+        if runtime_mode == "manual":
+            server = Path(executable_path).expanduser().resolve() if executable_path else None
+            if not server or not server.is_file() or server.name.casefold() != "llama-server.exe":
+                raise RuntimeErrorDetail("请在本地 AI 管理中选择有效的 llama-server.exe。")
+            backend = "manual"
+            recommendation["gpu_layers"] = 99 if recommendation["backend"] in ("cuda", "vulkan") else 0
+        elif runtime_mode == "managed":
+            try:
+                server, backend = self._download_runtime(backend)
+                recommendation["backend"] = backend
+                recommendation["gpu_layers"] = 99 if backend in ("cuda", "vulkan") else 0
+            except Exception as first_error:
+                if backend == "cpu":
+                    raise
+                server, backend = self._download_runtime("cpu")
+                recommendation["backend"] = "cpu"
+                recommendation["gpu_layers"] = 0
+                recommendation["reason"] += " GPU 运行包准备失败，已回退 CPU：" + str(first_error)
+        else:
+            raise RuntimeErrorDetail(f"不支持的 llama.cpp 运行方式：{runtime_mode}")
         attempts = [(server, backend)]
         last_error = None
         for executable, active_backend in attempts:
-            use_gpu = active_backend in ("cuda", "vulkan")
+            use_gpu = active_backend in ("cuda", "vulkan") or (active_backend == "manual" and recommendation.get("gpu_layers", 0) > 0)
             log_path = self.root / "llama-server.log"
             command = [
                 str(executable), "--model", str(model), "--alias", str(model_alias),
@@ -234,7 +248,7 @@ class LocalRuntimeManager:
                             recommendation["gpu_layers"] = 99 if use_gpu else 0
                             recommendation["reason"] += f" 首选后端启动失败，已自动回退到 {active_backend}。"
                         reason = recommendation["reason"]
-                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式") + f"；上下文 {effective_context}；{reason}"
+                        return base, ("手动指定的 llama-server" if active_backend == "manual" else "NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式") + f"；上下文 {effective_context}；{reason}"
                     time.sleep(0.5)
                 else:
                     last_error = f"llama-server 启动超时，日志：{log_path}"
