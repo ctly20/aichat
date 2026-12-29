@@ -104,6 +104,24 @@ class Database:
                 FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE,
                 FOREIGN KEY(character_id) REFERENCES characters(character_id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS character_relationships (
+                relationship_id TEXT PRIMARY KEY,
+                world_id TEXT NOT NULL,
+                from_character_id TEXT NOT NULL,
+                to_character_id TEXT NOT NULL,
+                relation_type TEXT NOT NULL DEFAULT '认识',
+                description TEXT NOT NULL DEFAULT '',
+                strength INTEGER NOT NULL DEFAULT 0 CHECK(strength BETWEEN -100 AND 100),
+                status TEXT NOT NULL DEFAULT 'active',
+                source TEXT NOT NULL DEFAULT 'manual',
+                updated_at TEXT NOT NULL,
+                UNIQUE(world_id,from_character_id,to_character_id,relation_type),
+                FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE,
+                FOREIGN KEY(world_id,from_character_id) REFERENCES world_characters(world_id,character_id) ON DELETE CASCADE,
+                FOREIGN KEY(world_id,to_character_id) REFERENCES world_characters(world_id,character_id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_character_relationships_world
+                ON character_relationships(world_id,from_character_id,to_character_id);
             CREATE TABLE IF NOT EXISTS world_lore (
                 lore_id TEXT PRIMARY KEY,
                 world_id TEXT NOT NULL,
