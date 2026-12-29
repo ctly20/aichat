@@ -233,6 +233,12 @@ class LocalRuntimeManager:
                         attempts.append((fallback_server, next_backend))
                     except Exception as exc:
                         last_error = f"{last_error}；{next_backend} 回退运行包准备失败：{exc}"
+                        if next_backend == "vulkan" and "cpu" not in [kind for _, kind in attempts]:
+                            try:
+                                cpu_server, _ = self._download_runtime("cpu")
+                                attempts.append((cpu_server, "cpu"))
+                            except Exception as cpu_exc:
+                                last_error = f"{last_error}；CPU 回退运行包准备失败：{cpu_exc}"
         raise RuntimeErrorDetail(last_error or "llama-server 启动失败。")
 
     def stop_server(self):
