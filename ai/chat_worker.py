@@ -3,6 +3,7 @@ from ai.api_client import OpenAICompatibleClient
 from ai.prompt_manager import build_messages
 from core.context_builder import ContextBuilder
 from ai.secret_store import SecretStore
+from ai.output_control import enforce_output
 
 class ChatWorker(QThread):
     succeeded = Signal(str, str)
@@ -58,10 +59,11 @@ class ChatWorker(QThread):
                 self.model_config.get("temperature", 0.8),
                 self.model_config.get("max_output_tokens", 2048)
             ).strip()
+            answer, output_flags = enforce_output(answer)
             if not answer:
-                raise ValueError("模型返回了空内容")
-            if not answer.startswith("【系统】"):
-                answer="【系统】世界推进\n"+answer
+                raise ValueError("模型返回了空内容或仅包含不可展示的内部内容")
+            if output_flags:
+                self.analysis_warning.emit("输出格式检查：" + ", ".join(output_flags))
             self.succeeded.emit(self.world_id, answer)
             # 独立的结构化分析任务；失败不影响已经生成的剧情回复。
             try:
