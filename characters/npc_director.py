@@ -63,7 +63,7 @@ class NPCDirector:
             if not character or character.get("ignored"):
                 continue
             dynamic = character["dynamic"]
-            manual = set(dynamic.get("_npc_manual_fields", []))
+            manual = set(dynamic.get("_npc_manual_fields", [])) | set(dynamic.get("_manual_fields", []))
             fields = {}
             for key in allowed:
                 value = item.get(key)
