@@ -144,6 +144,7 @@ class WorldSimulation:
         return created
 
     def _activate_due_events(self, world_id, day):
+        due = []
         with self.db.connect() as c:
             rows = c.execute("SELECT event_id,event_json FROM world_events WHERE world_id=?", (world_id,)).fetchall()
             for row in rows:
@@ -153,12 +154,14 @@ class WorldSimulation:
                     event["triggered_at"] = now_iso()
                     c.execute("UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
                               (json.dumps(event, ensure_ascii=False), row["event_id"], world_id))
-                    state = self.states.get_state(world_id)
-                    active = state.get("active_events", [])
-                    if row["event_id"] not in active:
-                        active.append(row["event_id"])
-                        state["active_events"] = active[-50:]
-                        self.states.save_state(world_id, state)
+                    due.append(row["event_id"])
+        if due:
+            state = self.states.get_state(world_id)
+            active = state.get("active_events", [])
+            for event_id in due:
+                if event_id not in active: active.append(event_id)
+            state["active_events"] = active[-50:]
+            self.states.save_state(world_id, state)
 
     def _record_event(self, world_id, event):
         event.setdefault("event_id", "sim_" + uuid.uuid4().hex[:12])
