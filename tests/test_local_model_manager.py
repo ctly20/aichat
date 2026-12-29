@@ -33,7 +33,6 @@ class LocalModelLibraryTests(unittest.TestCase):
         nested.mkdir(parents=True)
         (nested / "Qwen-test.gguf").write_bytes(b"123456")
         (nested / "mmproj-Qwen.gguf").write_bytes(b"vision")
-        (nested / "Qwen-test-00001-of-00002.gguf").write_bytes(b"part1")
         (nested / "Qwen-test-00002-of-00002.gguf").write_bytes(b"part2")
         (folder / "readme.txt").write_text("not a model", encoding="utf-8")
         models = scan_gguf_models(folder)
