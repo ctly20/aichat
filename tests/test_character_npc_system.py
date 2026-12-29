@@ -31,6 +31,17 @@ class CharacterNPCSystemTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.manager.set_relationship(other, a, b, "朋友")
 
+    def test_auto_relationship_update_cannot_override_manual_relation(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        rid = self.manager.set_relationship(self.world_id, a, b, "朋友", "人工确认", 75, source="manual")
+        same = self.manager.set_relationship(self.world_id, a, b, "朋友", "AI 推测", -80, source="auto")
+        relation = self.manager.list_relationships(self.world_id, a)[0]
+        self.assertEqual(rid, same)
+        self.assertEqual(relation["description"], "人工确认")
+        self.assertEqual(relation["strength"], 75)
+        self.assertEqual(relation["source"], "manual")
+
     def test_npc_context_contains_goals_knowledge_and_relationships(self):
         a = self.manager.create(self.world_id, "艾琳",
             {"name": "艾琳", "motivations": ["保护家人"], "secrets": ["藏有钥匙"]},
