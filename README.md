@@ -63,7 +63,7 @@
 - 首次启动时自动创建 `%LOCALAPPDATA%\\WorldSystem\\models`；也可以在「设置 → 本地 AI 管理」选择已有模型目录。
 - 首次启动且尚未配置模型时，软件会提示玩家选择已有模型文件夹；若默认目录内只有一个 GGUF 文件则自动将其设为默认模型，有多个模型时让玩家选择。
 - 选择 GGUF 并保存后，软件启动时会自动准备官方 llama.cpp Windows 运行组件、启动本地推理服务，并连接到本机 API；关闭软件时会停止由软件自己启动的服务。
-- NVIDIA 电脑会同时下载 CUDA 12.4 服务端和配套 CUDA DLL，优先尝试 GPU 运行；若启动失败则回退 CPU 运行包；没有 NVIDIA GPU 时使用 CPU 运行包。
+- NVIDIA 电脑会同时下载 CUDA 12.4 服务端和配套 CUDA DLL，优先尝试 CUDA；若 CUDA 不兼容则尝试 Vulkan，最后回退 CPU。支持 Vulkan 的 AMD 或较旧 NVIDIA 显卡也会尝试 Vulkan；没有可用 GPU 后端时使用 CPU。
 - 推理运行包在首次使用时从 llama.cpp 官方 GitHub Releases 下载，模型文件不会捆绑进 EXE，也不会自动下载大型模型。玩家需先将 GGUF 放入模型目录，或选择已有模型文件夹。
 - llama.cpp 以外的 Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI、vLLM、SGLang、llama-box 等服务仍可按预设连接已有实例；这些服务本身不会被软件自动安装。
 
