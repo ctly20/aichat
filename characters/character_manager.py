@@ -130,7 +130,12 @@ class CharacterManager:
         if character_id:
             sql+=" AND (r.from_character_id=? OR r.to_character_id=?)"; args.extend([character_id,character_id])
         sql+=" ORDER BY r.updated_at DESC"
-        with self.db.connect() as c: return [dict(x) for x in c.execute(sql,args).fetchall()]
+        with self.db.connect() as c: rows=[dict(x) for x in c.execute(sql,args).fetchall()]
+        names={x["character_id"]:x["canonical_name"] for x in self.list_world(world_id,include_ignored=True)}
+        for row in rows:
+            row["from_name"]=names.get(row["from_character_id"],row["from_name"])
+            row["to_name"]=names.get(row["to_character_id"],row["to_name"])
+        return rows
 
     def delete_relationship(self, world_id, relationship_id):
         with self.db.connect() as c:
