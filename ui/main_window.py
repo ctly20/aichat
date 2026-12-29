@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFrame, QLabel,
     QPushButton, QListWidget, QListWidgetItem, QTextEdit, QLineEdit,
@@ -36,6 +36,22 @@ class MainWindow(QMainWindow):
         self.refresh_model_selector()
         self.load_current_world()
         self._auto_start_selected_local_model()
+        if self.db.get_setting("local_setup_prompted", "0") != "1" and not self.db.list_model_configs():
+            self.db.set_setting("local_setup_prompted", "1")
+            QTimer.singleShot(700, self._prompt_first_run_model_setup)
+
+    def _prompt_first_run_model_setup(self):
+        answer = QMessageBox.question(
+            self, "首次本地 AI 设置",
+            f"尚未配置 AI 模型。是否现在选择已有 GGUF 模型文件夹并设置本地 AI？\\n默认模型目录：{model_directory(self.db)}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
+        )
+        if answer == QMessageBox.Yes:
+            from ui.model_dialog import ModelDialog
+            ModelDialog(self.db, self, local_only=True).exec()
+            self.refresh_model_selector()
+            self.load_current_world()
+            self._auto_start_selected_local_model()
 
     def _auto_register_first_local_model(self):
         """首次运行时若只有本地 GGUF 文件且尚无模型配置，自动建立默认配置。"""
