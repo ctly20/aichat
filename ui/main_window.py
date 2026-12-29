@@ -98,9 +98,28 @@ class MainWindow(QMainWindow):
         model_path = self.db.get_setting("local_model_path_" + model_id, "") or ""
         if not model_path and str(config.get("model_id", "")).lower().endswith(".gguf"):
             model_path = config["model_id"]
+
+        # Recover the GGUF path from the configured model library when an older
+        # config only stored the model alias (rather than the absolute file path).
+        if not model_path or not Path(model_path).is_file():
+            model_alias = str(config.get("model_id", "")).strip()
+            alias_stem = Path(model_alias).stem.casefold()
+            matches = [
+                item for item in scan_gguf_models(model_directory(self.db))
+                if item["name"].casefold() == alias_stem
+                or Path(item["path"]).name.casefold() == model_alias.casefold()
+            ]
+            if matches:
+                model_path = matches[0]["path"]
+                self.db.set_setting("local_model_path_" + model_id, model_path)
+
         if not model_path or not Path(model_path).is_file():
             if self.local_runtime_manager.process is not None:
                 self.local_runtime_manager.stop_server()
+            self.chat_hint.setText(
+                "本地 AI 尚未启动：没有找到该模型的 GGUF 文件。请在「模型管理 → 本地模型文件库」"
+                "选择模型文件并保存；之后软件会在启动时自动加载。"
+            )
             return
         self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
         self.send_btn.setEnabled(False)

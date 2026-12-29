@@ -71,6 +71,15 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_affection_is_persisted_in_world_character_dynamic_data(self):
+        cid = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, {"affection": 12})
+        item = self.manager.list_world(self.world_id)[0]
+        dynamic = dict(item["dynamic"])
+        dynamic["affection"] = 76
+        self.manager.update_dynamic(self.world_id, cid, dynamic, touch_seen=False)
+        reloaded = self.manager.list_world(self.world_id)[0]
+        self.assertEqual(reloaded["dynamic"]["affection"], 76)
+
     def test_merge_preserves_relationships(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         duplicate = self.manager.create(self.world_id, "艾琳（重复）", {"name": "艾琳（重复）"})
