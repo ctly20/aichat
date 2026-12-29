@@ -64,7 +64,7 @@ class ModelsWorker(QThread):
 class ModelDialog(QDialog):
     def __init__(self, db, parent=None, local_only=False):
         super().__init__(parent)
-        self.db=db; self.secret_store=SecretStore(); self.current_id=None; self.local_only=local_only
+        self.db=db; self.secret_store=SecretStore(); self.current_id=None; self.local_only=local_only; self.selected_model_path=None
         self.setWindowTitle("本地 AI 管理" if local_only else "模型管理"); self.resize(1020, 720)
         root=QHBoxLayout(self)
         left=QVBoxLayout(); self.list=QListWidget(); self.list.currentItemChanged.connect(self.load_selected)
@@ -157,10 +157,10 @@ class ModelDialog(QDialog):
         model=item.data(Qt.UserRole)
         if not isinstance(model,dict): return
         self.name.setText(model["name"])
-        self.model.setText(model["path"])
+        self.model.setText(model["name"]); self.selected_model_path=model["path"]
         self.provider.setCurrentIndex(max(0,self.provider.findData("local_llama_cpp")))
         self.base.setText("http://127.0.0.1:9931/v1")
-        QMessageBox.information(self,"已载入模型文件","已填入 GGUF 文件信息。还需要运行 llama.cpp 的 llama-server，并确保它加载了同一个模型文件；然后获取服务模型列表，确认模型 ID 后保存配置。")
+        QMessageBox.information(self,"已载入模型文件","已选择 GGUF 文件。保存配置后，世界系统会在启动时自动准备 llama.cpp 并加载该模型。首次准备运行环境需要联网下载官方运行包。")
 
     def on_provider_changed(self, index):
         provider=self.provider.currentData()
@@ -200,7 +200,7 @@ class ModelDialog(QDialog):
         except Exception as e: QMessageBox.warning(self,"导入失败",str(e))
 
     def new_model(self):
-        self.current_id=None; self.name.clear(); self.model.clear(); self.key.clear()
+        self.current_id=None; self.selected_model_path=None; self.name.clear(); self.model.clear(); self.key.clear()
         self.provider.setCurrentIndex(0)
         if self.local_only: self.preset.setCurrentIndex(0)
         self.base.setText("http://127.0.0.1:9931/v1" if self.local_only else "https://api.openai.com/v1")
@@ -213,7 +213,7 @@ class ModelDialog(QDialog):
         mid=current.data(Qt.UserRole); cfg=self.db.get_model_config(mid)
         if not cfg: return
         self.current_id=mid; self.name.setText(cfg['display_name']); self.base.setText(cfg['base_url'])
-        self.model.setText(cfg['model_id']); self.key.clear()
+        self.model.setText(cfg['model_id']); self.selected_model_path=self.db.get_setting('local_model_path_'+mid, '') or None; self.key.clear()
         idx=self.provider.findData(cfg.get("provider","openai_compatible"))
         if idx>=0: self.provider.setCurrentIndex(idx)
         self.temp.setValue(cfg['temperature']); self.maxout.setValue(cfg['max_output_tokens'])
@@ -234,7 +234,7 @@ class ModelDialog(QDialog):
         try:
             cfg=self._values(); mid=self.db.save_model_config(cfg)
             if self.key.text().strip(): self.secret_store.set_secret(mid,self.key.text().strip())
-            self.current_id=mid; self.key.clear(); self.refresh(mid)
+            self.current_id=mid\n            if self.selected_model_path: self.db.set_setting('local_model_path_'+mid,self.selected_model_path)\n            elif self.provider.currentData()=='local_llama_cpp': self.db.set_setting('local_model_path_'+mid,'')\n            self.key.clear(); self.refresh(mid)
             QMessageBox.information(self,"保存成功","模型配置已保存在本机。API Key 保存至系统凭据库。")
         except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
 
@@ -243,7 +243,7 @@ class ModelDialog(QDialog):
         if not item: return
         mid=item.data(Qt.UserRole)
         if QMessageBox.question(self,"确认删除","确定删除该模型配置吗？") != QMessageBox.Yes: return
-        self.db.delete_model_config(mid); self.secret_store.delete_secret(mid); self.refresh()
+        self.db.delete_model_config(mid); self.secret_store.delete_secret(mid); self.db.set_setting('local_model_path_'+mid,''); self.refresh()
 
     def fetch_model_list(self):
         try:
