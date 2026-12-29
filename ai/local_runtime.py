@@ -1,0 +1,175 @@
+"""Download and manage the official Windows llama.cpp runtime on first use."""
+import json
+import os
+import shutil
+import subprocess
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+from core.database import APP_DIR
+
+RUNTIME_ROOT = APP_DIR / "runtime" / "llama.cpp"
+RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
+USER_AGENT = "WorldSystem-LocalRuntime/1.0"
+
+
+class RuntimeErrorDetail(RuntimeError):
+    pass
+
+
+def _request(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _windows_asset(releases, prefer_gpu):
+    for release in releases:
+        assets = release.get("assets", [])
+        candidates = []
+        if prefer_gpu:
+            candidates = [a for a in assets if "bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()]
+        candidates += [a for a in assets if "bin-win-cpu-x64.zip" in a.get("name", "").lower()]
+        if candidates:
+            return release.get("tag_name", "latest"), candidates[0]
+    raise RuntimeErrorDetail("未能从 llama.cpp 官方发布页找到 Windows x64 运行包。")
+
+
+class LocalRuntimeManager:
+    def __init__(self, root=None):
+        self.root = Path(root) if root else RUNTIME_ROOT
+        self.process = None
+        self.log_handle = None
+        self.server_url = "http://127.0.0.1:9931"
+
+    def _runtime_dir(self, tag, asset_name):
+        flavor = "cuda" if "cuda" in asset_name.lower() else "cpu"
+        return self.root / f"{tag}-{flavor}"
+
+    def _find_server(self, folder):
+        matches = list(Path(folder).rglob("llama-server.exe"))
+        return matches[0] if matches else None
+
+    def _download_runtime(self, prefer_gpu=True):
+        try:
+            with _request(RELEASES_API, timeout=25) as response:
+                releases = json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeErrorDetail(f"无法读取 llama.cpp 官方版本信息：{exc}") from exc
+
+        tag, asset = _windows_asset(releases, prefer_gpu)
+        target = self._runtime_dir(tag, asset["name"])
+        server = self._find_server(target)
+        if server:
+            return server, "cuda" in asset["name"].lower()
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        archive = self.root / f"{tag}-{asset['name']}"
+        try:
+            req = urllib.request.Request(asset["browser_download_url"], headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=120) as response, archive.open("wb") as output:
+                shutil.copyfileobj(response, output)
+            if archive.stat().st_size < 1024:
+                raise RuntimeErrorDetail("下载的 llama.cpp 运行包不完整。")
+            staging = target.with_name(target.name + ".extracting")
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(archive) as bundle:
+                root_resolved = staging.resolve()
+                for member in bundle.infolist():
+                    destination = (staging / member.filename).resolve()
+                    if root_resolved not in destination.parents and destination != root_resolved:
+                        raise RuntimeErrorDetail("运行包包含不安全的文件路径，已停止解压。")
+                bundle.extractall(staging)
+            server = self._find_server(staging)
+            if not server:
+                raise RuntimeErrorDetail("运行包中没有找到 llama-server.exe。")
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            staging.replace(target)
+            archive.unlink(missing_ok=True)
+            server = self._find_server(target)
+            return server, "cuda" in asset["name"].lower()
+        except Exception as exc:
+            archive.unlink(missing_ok=True)
+            raise RuntimeErrorDetail(f"下载或安装 llama.cpp 运行环境失败：{exc}") from exc
+
+    @staticmethod
+    def _health(url, timeout=1.5):
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=timeout) as response:
+                return response.status == 200
+        except Exception:
+            return False
+
+    def start_server(self, model_path, model_alias, context_window=8192, port=9931):
+        model = Path(model_path).expanduser().resolve()
+        if not model.is_file() or model.suffix.lower() != ".gguf":
+            raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
+        base = f"http://127.0.0.1:{int(port)}"
+        if self._health(base):
+            return base, "已有本地模型服务正在运行"
+
+        server, gpu_build = self._download_runtime(prefer_gpu=True)
+        attempts = [(server, gpu_build)]
+        if gpu_build:
+            cpu_server, _ = self._download_runtime(prefer_gpu=False)
+            attempts.append((cpu_server, False))
+
+        last_error = None
+        for executable, use_gpu in attempts:
+            log_path = self.root / "llama-server.log"
+            command = [
+                str(executable), "--model", str(model), "--alias", str(model_alias),
+                "--host", "127.0.0.1", "--port", str(int(port)),
+                "--ctx-size", str(int(context_window)),
+                "--n-gpu-layers", "99" if use_gpu else "0",
+            ]
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                log = open(log_path, "a", encoding="utf-8", errors="replace")
+                process = subprocess.Popen(command, cwd=str(executable.parent),
+                    stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        last_error = f"llama-server 已退出（代码 {process.returncode}），日志：{log_path}"
+                        break
+                    if self._health(base):
+                        self.process = process
+                        self.log_handle = log
+                        self.server_url = base
+                        return base, "GPU 加速" if use_gpu else "CPU 模式"
+                    time.sleep(0.5)
+                else:
+                    last_error = f"llama-server 启动超时，日志：{log_path}"
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                log.close()
+            except Exception as exc:
+                last_error = str(exc)
+        raise RuntimeErrorDetail(last_error or "llama-server 启动失败。")
+
+    def stop_server(self):
+        process = self.process
+        self.process = None
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.log_handle:
+            try:
+                self.log_handle.close()
+            except Exception:
+                pass
+            self.log_handle = None
