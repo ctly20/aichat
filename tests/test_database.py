@@ -245,7 +245,7 @@ class DatabaseIsolationTests(unittest.TestCase):
         WorldAnalyzer(self.db,FakeAPI(),{"model_id":"fake"}).analyze(wid,"user: test")
         saved=next(x for x in manager.list_world(wid) if x["character_id"]==cid)
         self.assertEqual(saved["core"]["description"],"手动写入的人物简介")
-        self.assertEqual(saved["core"]["age"],"未知")
+        self.assertNotIn("age",saved["core"])
 
     def test_fixed_system_prompt_is_last_and_world_data_is_injected(self):
         messages=build_messages("WORLD_ID=only-this-world",[{"role":"user","content":"hello"}],"模型补充")
