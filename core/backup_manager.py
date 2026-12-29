@@ -7,6 +7,7 @@ WORLD_TABLES={
     "chat_sessions":"session_id, title, created_at",
     "chat_messages":"message_id, session_id, role, content, created_at",
     "world_characters":"character_id, core_json, dynamic_json, active, ignored, confidence, last_seen",
+    "character_relationships":"relationship_id, from_character_id, to_character_id, relation_type, description, strength, status, source, updated_at",
     "world_lore":"lore_id, title, content, rule_type, learning_status, word_count, priority, created_at, updated_at",
     "world_states":"state_json, version, updated_at",
     "world_events":"event_id, event_json, compressed, created_at",
@@ -49,7 +50,7 @@ class BackupManager:
             if not world: raise ValueError("世界不存在")
             payload={"format":"WorldSystemWorldExport","version":1,"world":dict(world),"tables":{}}
             for table,columns in WORLD_TABLES.items():
-                if table in {"chat_sessions","chat_messages","world_characters","world_lore","world_states","world_events","memory_summaries","memory_entries","memory_snapshots","world_plugin_instances"}:
+                if table in {"chat_sessions","chat_messages","world_characters","character_relationships","world_lore","world_states","world_events","memory_summaries","memory_entries","memory_snapshots","world_plugin_instances"}:
                     rows=c.execute(f"SELECT {columns} FROM {table} WHERE world_id=?",(world_id,)).fetchall()
                     payload["tables"][table]=[dict(r) for r in rows]
             # Include global character entities referenced by this world's local snapshots.
@@ -89,6 +90,14 @@ class BackupManager:
                 c.execute("INSERT OR IGNORE INTO world_characters(world_id,character_id,core_json,dynamic_json,active,ignored,confidence,last_seen) VALUES(?,?,?,?,?,?,?,?)",
                           (new_id,id_map[row["character_id"]],row["core_json"],row["dynamic_json"],row["active"],row["ignored"],row["confidence"],row["last_seen"]))
             session_map={}
+            for row in tables.get("character_relationships",[]):
+                left=id_map.get(row["from_character_id"]); right=id_map.get(row["to_character_id"])
+                if left and right:
+                    c.execute("""INSERT INTO character_relationships
+                        (relationship_id,world_id,from_character_id,to_character_id,relation_type,description,strength,status,source,updated_at)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                        ("rel_import_"+import_tag+"_"+row["relationship_id"][-8:],new_id,left,right,
+                         row["relation_type"],row["description"],row["strength"],row["status"],row["source"],row["updated_at"]))
             for row in tables.get("chat_sessions",[]):
                 sid="session_import_"+import_tag+"_"+row["session_id"][-8:]; session_map[row["session_id"]]=sid
                 c.execute("INSERT INTO chat_sessions(session_id,world_id,title,created_at) VALUES(?,?,?,?)",(sid,new_id,row["title"],row["created_at"]))

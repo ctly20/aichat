@@ -4,6 +4,7 @@ from core.context_estimator import usage_report
 from ai.prompt_manager import SYSTEM_PROMPT
 from core.world_manager import WorldStateManager
 from characters.character_manager import CharacterManager
+from characters.npc_director import NPCDirector
 
 class ContextBuilder:
     def __init__(self, db): self.db=db
@@ -35,6 +36,7 @@ class ContextBuilder:
             world_id, memory_query, limit=12, max_chars=min(6000, max(400, int(context_window * 0.35)))
         )
         recent_events=[json.loads(r["event_json"]) for r in reversed(event_rows)]
+        npc_context=NPCDirector(self.db).build_context(world_id)
         plugin_personality=[]
         for row in plugin_rows:
             definition=json.loads(row["definition_json"]); dynamic=json.loads(row["dynamic_json"])
@@ -50,6 +52,7 @@ class ContextBuilder:
             "soft_lore":json.dumps(lore["soft"],ensure_ascii=False),
             "world_state":json.dumps(state,ensure_ascii=False),
             "character_state":json.dumps(characters,ensure_ascii=False),
+            "npc_agency":json.dumps(npc_context,ensure_ascii=False),
             "plugin_personality":json.dumps(plugin_personality,ensure_ascii=False),
             "long_term_memory":json.dumps(summaries,ensure_ascii=False),
             "recalled_memories":json.dumps(recalled_memories,ensure_ascii=False),
