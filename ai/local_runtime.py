@@ -2,6 +2,7 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import time
 import urllib.error
@@ -118,6 +119,15 @@ class LocalRuntimeManager:
             raise RuntimeErrorDetail(f"下载或安装 llama.cpp 运行环境失败：{exc}") from exc
 
     @staticmethod
+    def _port_available(port):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", int(port)))
+            return True
+        except OSError:
+            return False
+
+    @staticmethod
     def _health(url, timeout=1.5):
         try:
             with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=timeout) as response:
@@ -147,6 +157,12 @@ class LocalRuntimeManager:
             self.stop_server()
         if self._health(base):
             return base, "检测到已有本地模型服务"
+        if not self._port_available(port):
+            available = next((p for p in range(int(port) + 1, int(port) + 21) if self._port_available(p)), None)
+            if available is None:
+                raise RuntimeErrorDetail("默认本地 AI 端口已被占用，且附近没有可用端口。")
+            port = available
+            base = f"http://127.0.0.1:{int(port)}"
 
         server, gpu_build = self._download_runtime(prefer_gpu=self._has_nvidia())
         attempts = [(server, gpu_build)]
