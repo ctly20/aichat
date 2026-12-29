@@ -92,9 +92,8 @@ def detect_hardware():
 def recommend_runtime(model_path, requested_context=8192, profile=None):
     """Choose a conservative backend/context for the given GGUF file.
 
-    Full GPU offload is selected only when reported free VRAM can hold the
-    model plus a context-dependent safety reserve. Otherwise CPU is used
-    rather than risking an immediate CUDA out-of-memory crash.
+    llama.cpp can split layers across multiple CUDA devices. Use aggregate free
+    VRAM, but retain a per-device reserve to avoid treating all memory as usable.
     """
     profile = profile or detect_hardware()
     requested = max(1024, int(requested_context or 8192))
@@ -104,12 +103,17 @@ def recommend_runtime(model_path, requested_context=8192, profile=None):
         model_gib = 0.0
 
     ram = profile.get("ram_gib")
-    gpus = profile.get("gpus") or []
-    best_gpu = max(gpus, key=lambda gpu: gpu.get("vram_free_gib", 0), default=None)
+    gpus = [
+        gpu for gpu in (profile.get("gpus") or [])
+        if float(gpu.get("vram_free_gib", 0)) > 0
+    ]
 
-    if best_gpu:
-        free_vram = float(best_gpu.get("vram_free_gib", 0))
-        if free_vram >= 12:
+    if gpus:
+        free_vram = sum(float(gpu.get("vram_free_gib", 0)) for gpu in gpus)
+        gpu_names = " + ".join(gpu.get("name", "NVIDIA 显卡") for gpu in gpus)
+        if free_vram >= 24:
+            context_cap = 32768
+        elif free_vram >= 12:
             context_cap = 16384
         elif free_vram >= 6:
             context_cap = 8192
@@ -120,7 +124,8 @@ def recommend_runtime(model_path, requested_context=8192, profile=None):
         if ram is not None and ram < 12:
             context_cap = min(context_cap, 4096)
         context = min(requested, context_cap)
-        reserve = 0.55 if context <= 4096 else 0.9 if context <= 8192 else 1.4
+        context_reserve = 0.55 if context <= 4096 else 0.9 if context <= 8192 else 1.4
+        reserve = context_reserve + 0.25 * len(gpus)
         can_fit = free_vram >= model_gib + reserve
         if can_fit:
             return {
@@ -128,8 +133,8 @@ def recommend_runtime(model_path, requested_context=8192, profile=None):
                 "gpu_layers": 99,
                 "context_window": context,
                 "reason": (
-                    f"检测到 {best_gpu.get('name', 'NVIDIA 显卡')}，可用显存 "
-                    f"{free_vram:.1f} GB；上下文自动设为 {context}。"
+                    f"检测到 {len(gpus)} 张 NVIDIA 显卡（{gpu_names}），"
+                    f"合计可用显存 {free_vram:.1f} GB；上下文自动设为 {context}。"
                 ),
                 "model_size_gib": round(model_gib, 2),
             }
@@ -138,7 +143,7 @@ def recommend_runtime(model_path, requested_context=8192, profile=None):
             "gpu_layers": 0,
             "context_window": min(context, 4096),
             "reason": (
-                f"NVIDIA 显卡可用显存约 {free_vram:.1f} GB，"
+                f"NVIDIA 显卡合计可用显存约 {free_vram:.1f} GB，"
                 f"不足以安全容纳约 {model_gib:.1f} GB 的模型及显存余量，"
                 "为避免启动时显存溢出，改用 CPU。"
             ),
