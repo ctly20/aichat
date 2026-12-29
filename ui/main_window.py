@@ -13,7 +13,7 @@ from ui.settings_dialog import SettingsDialog
 from ui.compression_dialog import CompressionDialog
 from core.context_builder import ContextBuilder
 from core.world_manager import WorldStateManager
-from ui.timeline_dialog import TimelineDialog
+from ui.timeline_dialog import TimelineDialog\nfrom pathlib import Path\nfrom ai.local_runtime import LocalRuntimeManager\nfrom ai.local_model_manager import model_directory, scan_gguf_models\nfrom ui.local_runtime_worker import LocalRuntimeWorker
 
 class MainWindow(QMainWindow):
     def __init__(self, db: Database):
@@ -28,6 +28,71 @@ class MainWindow(QMainWindow):
         self.refresh_worlds()
         self.refresh_model_selector()
         self.load_current_world()
+
+    def _auto_register_first_local_model(self):
+        """首次运行时若只有本地 GGUF 文件且尚无模型配置，自动建立默认配置。"""
+        if self.db.list_model_configs():
+            return
+        models = scan_gguf_models(model_directory(self.db))
+        if not models:
+            return
+        selected = models[0]
+        if len(models) > 1:
+            names = [f"{m['name']}（{m['size_text']}）" for m in models]
+            choice, ok = QInputDialog.getItem(
+                self, "选择默认本地模型", "检测到多个 GGUF 模型，请选择启动时默认使用的模型：",
+                names, 0, False
+            )
+            if not ok:
+                return
+            selected = models[names.index(choice)]
+        config = {
+            "display_name": selected["name"], "provider": "local_llama_cpp",
+            "base_url": "http://127.0.0.1:9931/v1", "model_id": selected["name"],
+            "enabled": True, "is_default": True, "temperature": 0.8,
+            "max_output_tokens": 2048, "context_window": 8192, "system_prompt": ""
+        }
+        model_id = self.db.save_model_config(config)
+        self.db.set_setting("local_model_path_" + model_id, selected["path"])
+
+    def _auto_start_selected_local_model(self):
+        model_id = self.model_selector.currentData()
+        if model_id:
+            self._start_runtime_for_config(model_id)
+
+    def _start_runtime_for_config(self, model_id):
+        if self.local_runtime_worker and self.local_runtime_worker.isRunning():
+            return
+        config = self.db.get_model_config(model_id)
+        if not config or config.get("provider") != "local_llama_cpp":
+            return
+        model_path = self.db.get_setting("local_model_path_" + model_id, "") or ""
+        if not model_path and str(config.get("model_id", "")).lower().endswith(".gguf"):
+            model_path = config["model_id"]
+        if not model_path or not Path(model_path).is_file():
+            return
+        self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
+        self.send_btn.setEnabled(False)
+        self.local_runtime_worker = LocalRuntimeWorker(
+            self.local_runtime_manager, model_path, config["model_id"],
+            config.get("context_window", 8192), 9931
+        )
+        self.local_runtime_worker.ready.connect(lambda url, mode: self._on_local_runtime_ready(model_id, url, mode))
+        self.local_runtime_worker.failed.connect(self._on_local_runtime_failed)
+        self.local_runtime_worker.start()
+
+    def _on_local_runtime_ready(self, model_id, url, mode):
+        config = self.db.get_model_config(model_id)
+        if config:
+            config["base_url"] = url + "/v1"
+            self.db.save_model_config(config)
+        self.send_btn.setEnabled(True)
+        self.chat_hint.setText(f"本地 AI 已就绪 · {mode} · {url}")
+
+    def _on_local_runtime_failed(self, error):
+        self.send_btn.setEnabled(True)
+        self.chat_hint.setText("本地 AI 启动失败；可在设置中检查模型文件或切换外部服务。")
+        QMessageBox.warning(self, "本地 AI 启动失败", error)
 
     def _build_ui(self):
         central = QWidget()
