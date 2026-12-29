@@ -2,6 +2,7 @@ from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import QLabel, QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QScrollArea, QPushButton, QToolButton, QMenu, QMessageBox, QInputDialog, QComboBox, QCheckBox
 from characters.character_manager import CharacterManager
 from ui.character_editor import CharacterEditor
+from ui.relationship_dialog import RelationshipDialog
 
 class DoubleClickInfo(QToolButton):
     double_clicked=Signal()
@@ -53,6 +54,7 @@ class CharacterPanel(QWidget):
         menu=QMenu(self)
         edit=menu.addAction("编辑角色详情")
         ignore=menu.addAction("取消忽略" if char.get("ignored") else "忽略此角色")
+        relationships=menu.addAction("管理人物关系")
         merge=menu.addAction("合并到其他角色")
         delete=menu.addAction("从当前世界删除")
         chosen=menu.exec(row.mapToGlobal(pos))
@@ -60,6 +62,8 @@ class CharacterPanel(QWidget):
         if chosen==edit: self.edit(char)
         elif chosen==ignore:
             manager.ignore(self.world_id,char["character_id"],not bool(char.get("ignored"))); self.refresh()
+        elif chosen==relationships:
+            RelationshipDialog(self.db,self.world_id,char,self).exec(); self.refresh()
         elif chosen==delete:
             if QMessageBox.question(self,"确认删除","只从当前世界移除此角色，不删除其他世界的人物档案。")==QMessageBox.Yes:
                 manager.delete_from_world(self.world_id,char["character_id"]); self.refresh()
