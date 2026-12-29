@@ -36,7 +36,6 @@ class MainWindow(QMainWindow):
         self.refresh_model_selector()
         self.load_current_world()
         self._auto_start_selected_local_model()
-        self._auto_start_selected_local_model()
 
     def _auto_register_first_local_model(self):
         """首次运行时若只有本地 GGUF 文件且尚无模型配置，自动建立默认配置。"""
@@ -428,3 +427,4 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.refresh_model_selector()
         self.load_current_world()
+        self._auto_start_selected_local_model()
