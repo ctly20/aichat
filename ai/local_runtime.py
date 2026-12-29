@@ -122,8 +122,12 @@ class LocalRuntimeManager:
         if not model.is_file() or model.suffix.lower() != ".gguf":
             raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
         base = f"http://127.0.0.1:{int(port)}"
+        if self.process and self.process.poll() is None:
+            if self.current_model_path == str(model) and self._health(base):
+                return base, "本地模型已在运行"
+            self.stop_server()
         if self._health(base):
-            return base, "已有本地模型服务正在运行"
+            return base, "检测到已有本地模型服务"
 
         server, gpu_build = self._download_runtime(prefer_gpu=self._has_nvidia())
         attempts = [(server, gpu_build)]
@@ -154,6 +158,7 @@ class LocalRuntimeManager:
                         self.process = process
                         self.log_handle = log
                         self.server_url = base
+                        self.current_model_path = str(model)
                         return base, "GPU 加速" if use_gpu else "CPU 模式"
                     time.sleep(0.5)
                 else:
@@ -172,6 +177,7 @@ class LocalRuntimeManager:
     def stop_server(self):
         process = self.process
         self.process = None
+        self.current_model_path = None
         if process and process.poll() is None:
             process.terminate()
             try:
