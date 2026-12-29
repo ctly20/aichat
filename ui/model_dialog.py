@@ -17,7 +17,7 @@ PROVIDERS = [
     ("本地 Jan", "local_jan"),
     ("本地 GPT4All", "local_gpt4all"),
     ("本地 KoboldCpp", "local_koboldcpp"),
-    ("本地 Text Generation WebUI", "local_textgen"),
+    ("本地 Text Generation WebUI", "local_textgen"),\n    ("本地 vLLM", "local_vllm"),\n    ("本地 SGLang", "local_sglang"),\n    ("本地 llama-box", "local_llama_box"),
     ("本地自定义 OpenAI 兼容接口", "local_openai_compatible"),
 ]
 
@@ -29,7 +29,7 @@ PRESETS = {
     "Jan": ("http://127.0.0.1:1337/v1", "local_jan"),
     "GPT4All": ("http://127.0.0.1:4891/v1", "local_gpt4all"),
     "KoboldCpp": ("http://127.0.0.1:5001/v1", "local_koboldcpp"),
-    "Text Generation WebUI": ("http://127.0.0.1:5000/v1", "local_textgen"),
+    "Text Generation WebUI": ("http://127.0.0.1:5000/v1", "local_textgen"),\n    "vLLM": ("http://127.0.0.1:8000/v1", "local_vllm"),\n    "SGLang": ("http://127.0.0.1:30000/v1", "local_sglang"),\n    "llama-box": ("http://127.0.0.1:8080/v1", "local_llama_box"),
 }
 
 class TestWorker(QThread):
