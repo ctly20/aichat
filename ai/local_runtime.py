@@ -67,6 +67,8 @@ class LocalRuntimeManager:
                 key=lambda p: p.name, reverse=True
             )
             for folder in folders:
+                if not (folder / "runtime.complete").is_file():
+                    continue
                 server = self._find_server(folder)
                 if server:
                     return server, flavor == "cuda"
@@ -85,10 +87,6 @@ class LocalRuntimeManager:
         tag, assets = _windows_asset(releases, prefer_gpu)
         asset = assets[0]
         target = self._runtime_dir(tag, asset["name"])
-        server = self._find_server(target)
-        if server:
-            return server, "cuda" in asset["name"].lower()
-
         self.root.mkdir(parents=True, exist_ok=True)
         archives = []
         try:
@@ -114,6 +112,7 @@ class LocalRuntimeManager:
             server = self._find_server(staging)
             if not server:
                 raise RuntimeErrorDetail("运行包中没有找到 llama-server.exe。")
+            (staging / "runtime.complete").write_text(tag, encoding="utf-8")
             if target.exists():
                 shutil.rmtree(target, ignore_errors=True)
             staging.replace(target)
