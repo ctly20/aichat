@@ -16,7 +16,7 @@
 - OpenAI 兼容 Chat Completions 接口。
 - API Key、Base URL、模型 ID、显示名称、温度、最大输出长度、上下文窗口、模型专属系统提示词。
 - 多模型启用/禁用、默认模型、聊天界面快速切换。
-- JSON 模型配置导入。\n- 本地服务预设覆盖 llama.cpp、Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI，以及自定义 OpenAI 兼容服务。\n- 本地 GGUF 模型文件库：首次使用自动创建 `%LOCALAPPDATA%\\WorldSystem\\models`，也可在设置中自行选择模型文件夹；支持递归扫描 `.gguf` 文件、显示文件大小并将选中文件信息载入模型配置。
+- JSON 模型配置导入。\n- 本地服务预设覆盖 llama.cpp、Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI、vLLM、SGLang、llama-box，以及自定义 OpenAI 兼容服务。\n- 本地 GGUF 模型文件库：首次使用自动创建 `%LOCALAPPDATA%\\WorldSystem\\models`，也可在设置中自行选择模型文件夹；支持递归扫描 `.gguf` 文件、显示文件大小并将选中文件信息载入模型配置。
 - API Key 使用系统凭据库 keyring 保存，不写入 SQLite 明文。
 - 连接测试与聊天请求在后台线程运行。
 
