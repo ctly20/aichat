@@ -54,7 +54,25 @@ class LocalRuntimeManager:
         matches = list(Path(folder).rglob("llama-server.exe"))
         return matches[0] if matches else None
 
+    def _find_installed_runtime(self, prefer_gpu=True):
+        if not self.root.exists():
+            return None
+        flavors = ("cuda", "cpu") if prefer_gpu else ("cpu",)
+        for flavor in flavors:
+            folders = sorted(
+                (p for p in self.root.iterdir() if p.is_dir() and p.name.endswith("-" + flavor)),
+                key=lambda p: p.name, reverse=True
+            )
+            for folder in folders:
+                server = self._find_server(folder)
+                if server:
+                    return server, flavor == "cuda"
+        return None
+
     def _download_runtime(self, prefer_gpu=True):
+        installed = self._find_installed_runtime(prefer_gpu)
+        if installed:
+            return installed
         try:
             with _request(RELEASES_API, timeout=25) as response:
                 releases = json.loads(response.read().decode("utf-8"))
