@@ -109,7 +109,25 @@ class ModelDialog(QDialog):
         self.fetch_models=QPushButton("从服务获取模型列表"); self.fetch_models.clicked.connect(self.fetch_model_list)
         form.addRow("",self.fetch_models)
         form.addRow("API Key",self.key); form.addRow("温度",self.temp); form.addRow("最大输出 Token",self.maxout)
-        form.addRow("上下文窗口",self.context); form.addRow("状态",self.enabled); form.addRow("默认模型",self.default)
+        form.addRow("上下文窗口",self.context)
+        self.runtime_mode=QComboBox()
+        self.runtime_mode.addItem("软件自动管理（自动下载并启动）","managed")
+        self.runtime_mode.addItem("使用已有 llama-server.exe","manual")
+        self.runtime_mode.addItem("连接外部已启动服务","external")
+        self.runtime_mode.currentIndexChanged.connect(self.on_runtime_mode_changed)
+        self.runtime_executable=QLineEdit()
+        runtime_browse=QPushButton("选择 llama-server.exe…")
+        runtime_browse.clicked.connect(self.choose_runtime_executable)
+        runtime_path_row=QWidget(); runtime_path_layout=QHBoxLayout(runtime_path_row)
+        runtime_path_layout.setContentsMargins(0,0,0,0)
+        runtime_path_layout.addWidget(self.runtime_executable,1); runtime_path_layout.addWidget(runtime_browse)
+        self.runtime_path_row=runtime_path_row
+        self.runtime_browse=runtime_browse
+        self.runtime_mode_label=QLabel("llama.cpp 运行方式")
+        self.runtime_path_label=QLabel("运行程序")
+        form.addRow(self.runtime_mode_label,self.runtime_mode)
+        form.addRow(self.runtime_path_label,self.runtime_path_row)
+        form.addRow("状态",self.enabled); form.addRow("默认模型",self.default)
         form.addRow("补充系统提示词",self.prompt)
         root.addWidget(formw,3)
         buttons=QHBoxLayout(); self.test=QPushButton("测试连接"); self.test.clicked.connect(self.test_connection)
@@ -162,8 +180,21 @@ class ModelDialog(QDialog):
         self.base.setText("http://127.0.0.1:9931/v1")
         QMessageBox.information(self,"已载入模型文件","已选择 GGUF 文件。保存配置后，世界系统会在启动时自动准备 llama.cpp 并加载该模型。首次准备运行环境需要联网下载官方运行包。")
 
+    def choose_runtime_executable(self):
+        path,_=QFileDialog.getOpenFileName(self,"选择 llama-server.exe","","llama-server.exe (llama-server.exe)")
+        if path: self.runtime_executable.setText(path)
+
+    def on_runtime_mode_changed(self,index):
+        mode=self.runtime_mode.currentData()
+        visible=self.provider.currentData()=="local_llama_cpp" and mode=="manual"
+        self.runtime_path_label.setVisible(visible)
+        self.runtime_path_row.setVisible(visible)
+
     def on_provider_changed(self, index):
         provider=self.provider.currentData()
+        self.runtime_mode_label.setVisible(provider=="local_llama_cpp")
+        self.runtime_mode.setVisible(provider=="local_llama_cpp")
+        self.on_runtime_mode_changed(self.runtime_mode.currentIndex())
         defaults={value:url for url,value in PRESETS.values()}
         if provider in defaults and (not self.base.text().strip() or self.base.text().startswith("https://api.openai.com")):
             self.base.setText(defaults[provider])
@@ -206,6 +237,7 @@ class ModelDialog(QDialog):
         self.base.setText("http://127.0.0.1:9931/v1" if self.local_only else "https://api.openai.com/v1")
         self.temp.setValue(.8); self.maxout.setValue(2048); self.context.setValue(8192)
         self.enabled.setChecked(True); self.default.setChecked(not bool(self._visible_configs())); self.prompt.clear()
+        self.runtime_mode.setCurrentIndex(0); self.runtime_executable.clear(); self.on_runtime_mode_changed(0)
         self.list.clearSelection()
 
     def load_selected(self, current, previous=None):
@@ -216,6 +248,11 @@ class ModelDialog(QDialog):
         self.model.setText(cfg['model_id']); self.selected_model_path=self.db.get_setting('local_model_path_'+mid, '') or None; self.key.clear()
         idx=self.provider.findData(cfg.get("provider","openai_compatible"))
         if idx>=0: self.provider.setCurrentIndex(idx)
+        mode=self.db.get_setting("llama_runtime_mode_"+mid,"managed")
+        mode_idx=self.runtime_mode.findData(mode)
+        self.runtime_mode.setCurrentIndex(max(0,mode_idx))
+        self.runtime_executable.setText(self.db.get_setting("llama_runtime_executable_"+mid,"") or "")
+        self.on_runtime_mode_changed(self.runtime_mode.currentIndex())
         self.temp.setValue(cfg['temperature']); self.maxout.setValue(cfg['max_output_tokens'])
         self.context.setValue(cfg['context_window']); self.enabled.setChecked(bool(cfg['enabled']))
         self.default.setChecked(bool(cfg['is_default'])); self.prompt.setPlainText(cfg['system_prompt'])
@@ -235,15 +272,18 @@ class ModelDialog(QDialog):
             cfg=self._values(); mid=self.db.save_model_config(cfg)
             if self.key.text().strip(): self.secret_store.set_secret(mid,self.key.text().strip())
             self.current_id=mid
-            if self.provider.currentData()=='local_llama_cpp' and self.selected_model_path:
-                self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
+            if self.provider.currentData()=='local_llama_cpp':
+                self.db.set_setting("llama_runtime_mode_"+mid,self.runtime_mode.currentData())
+                self.db.set_setting("llama_runtime_executable_"+mid,self.runtime_executable.text().strip())
+                if self.selected_model_path:
+                    self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
             elif self.provider.currentData()=='local_llama_cpp':
                 self.db.set_setting('local_model_path_'+mid,'')
             else:
                 self.db.set_setting('local_model_path_'+mid,'')
             if cfg["is_default"]:
                 self.db.set_setting("selected_model_id",mid)
-            self.key.clear(); self.refresh(mid)
+            self.key.clear(); self.refresh(mid); self.on_runtime_mode_changed(self.runtime_mode.currentIndex())
             QMessageBox.information(self,"保存成功","模型配置已保存在本机。API Key 保存至系统凭据库。")
         except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
 

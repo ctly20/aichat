@@ -38,5 +38,13 @@ class LocalRuntimeAssetTests(unittest.TestCase):
             _windows_asset([{"tag_name": "empty", "assets": []}], "cpu")
 
 
+
+    def test_runtime_mode_values_are_supported_by_startup_api(self):
+        import inspect
+        from ai.local_runtime import LocalRuntimeManager
+        parameters = inspect.signature(LocalRuntimeManager.start_server).parameters
+        self.assertIn("runtime_mode", parameters)
+        self.assertIn("executable_path", parameters)
+
 if __name__ == "__main__":
     unittest.main()
