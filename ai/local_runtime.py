@@ -106,6 +106,17 @@ class LocalRuntimeManager:
         except Exception:
             return False
 
+    @staticmethod
+    def _has_nvidia():
+        executable = shutil.which("nvidia-smi")
+        if not executable:
+            return False
+        try:
+            result = subprocess.run([executable, "-L"], capture_output=True, timeout=5, check=False)
+            return result.returncode == 0 and bool(result.stdout.strip())
+        except Exception:
+            return False
+
     def start_server(self, model_path, model_alias, context_window=8192, port=9931):
         model = Path(model_path).expanduser().resolve()
         if not model.is_file() or model.suffix.lower() != ".gguf":
@@ -114,7 +125,7 @@ class LocalRuntimeManager:
         if self._health(base):
             return base, "已有本地模型服务正在运行"
 
-        server, gpu_build = self._download_runtime(prefer_gpu=True)
+        server, gpu_build = self._download_runtime(prefer_gpu=self._has_nvidia())
         attempts = [(server, gpu_build)]
         if gpu_build:
             cpu_server, _ = self._download_runtime(prefer_gpu=False)
@@ -134,7 +145,7 @@ class LocalRuntimeManager:
                 log = open(log_path, "a", encoding="utf-8", errors="replace")
                 process = subprocess.Popen(command, cwd=str(executable.parent),
                     stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
-                deadline = time.monotonic() + 60
+                deadline = time.monotonic() + 180
                 while time.monotonic() < deadline:
                     if process.poll() is not None:
                         last_error = f"llama-server 已退出（代码 {process.returncode}），日志：{log_path}"
