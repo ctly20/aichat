@@ -190,6 +190,24 @@ class Database:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE
             );
+            CREATE TABLE IF NOT EXISTS memory_entries (
+                memory_id TEXT PRIMARY KEY,
+                world_id TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'event',
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                importance INTEGER NOT NULL DEFAULT 5 CHECK(importance BETWEEN 1 AND 10),
+                pinned INTEGER NOT NULL DEFAULT 0,
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                source_message_ids TEXT NOT NULL DEFAULT '[]',
+                source_event_ids TEXT NOT NULL DEFAULT '[]',
+                active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_memory_entries_world_active
+                ON memory_entries(world_id, active, pinned, importance, updated_at);
             CREATE TABLE IF NOT EXISTS compression_jobs (
                 job_id TEXT PRIMARY KEY,
                 world_id TEXT NOT NULL,

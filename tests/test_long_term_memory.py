@@ -1,0 +1,72 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.database import Database
+from core.backup_manager import BackupManager
+from memory.long_term_memory import LongTermMemory
+
+class LongTermMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Database(Path(self.temp.name) / "world.db")
+        self.world_id = self.db.active_world()["world_id"]
+        self.other_world = self.db.create_world("另一个世界", activate=False)
+        self.memory = LongTermMemory(self.db)
+
+    def test_add_deduplicates_and_keeps_highest_importance(self):
+        first = self.memory.add(self.world_id, "地下室约定", "父亲承诺不再独自进入地下室。", "promise", 7)
+        second = self.memory.add(self.world_id, "地下室约定", "父亲承诺不再独自进入地下室。", "promise", 9, pinned=True)
+        self.assertEqual(first, second)
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["importance"], 9)
+        self.assertTrue(item["pinned"])
+
+    def test_world_isolation(self):
+        self.memory.add(self.world_id, "秘密", "阁楼藏着一封信。", "secret", 8)
+        self.assertEqual(self.memory.list(self.other_world), [])
+
+    def test_update_archive_pin_and_delete(self):
+        mid = self.memory.add(self.world_id, "旧线索", "花园里有脚印。", "clue")
+        self.assertTrue(self.memory.update(self.world_id, mid, pinned=True, active=False))
+        self.assertEqual(self.memory.list(self.world_id), [])
+        archived = self.memory.list(self.world_id, include_archived=True)[0]
+        self.assertTrue(archived["pinned"])
+        self.assertFalse(archived["active"])
+        self.assertTrue(self.memory.delete(self.world_id, mid))
+        self.assertEqual(self.memory.list(self.world_id, include_archived=True), [])
+
+    def test_retrieval_prioritizes_pinned_and_relevant_memories(self):
+        self.memory.add(self.world_id, "厨房日常", "主角在厨房喝茶。", "event", 4)
+        self.memory.add(self.world_id, "父亲的秘密", "父亲曾在地下室进行召唤仪式。", "secret", 7)
+        self.memory.add(self.world_id, "永久约定", "主角答应守护母亲。", "promise", 2, pinned=True)
+        result = self.memory.retrieve(self.world_id, "父亲 地下室", limit=3)
+        self.assertIn("永久约定", result[0])
+        self.assertIn("父亲的秘密", result[1])
+
+    def test_extraction_validates_and_saves_structured_memories(self):
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps({"memories": [
+                    {"category":"promise","title":"保护承诺","content":"父亲答应保护主角。","importance":9,"tags":["父亲"],"pinned":True}
+                ]}, ensure_ascii=False)
+        saved = self.memory.extract_from_turn(FakeAPI(), {"model_id":"fake","max_output_tokens":2048},
+                                              self.world_id, "主角与父亲达成约定")
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(self.memory.list(self.world_id)[0]["title"], "保护承诺")
+
+    def test_export_import_preserves_memories(self):
+        self.memory.add(self.world_id, "关键线索", "钢琴房的乐谱夹着钥匙。", "clue", 8, True, ["钢琴房"])
+        path = Path(self.temp.name) / "world.json"
+        backup = BackupManager(self.db)
+        backup.export_world(self.world_id, path)
+        imported = backup.import_world(path, "记忆导入测试")
+        items = self.memory.list(imported)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "关键线索")
+        self.assertTrue(items[0]["pinned"])
+
+if __name__ == "__main__":
+    unittest.main()

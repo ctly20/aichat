@@ -11,6 +11,7 @@ WORLD_TABLES={
     "world_states":"state_json, version, updated_at",
     "world_events":"event_id, event_json, compressed, created_at",
     "memory_summaries":"summary_id, summary_json, source_event_ids, version, created_at",
+    "memory_entries":"memory_id, category, title, content, importance, pinned, tags_json, source_message_ids, source_event_ids, active, created_at, updated_at",
     "memory_snapshots":"snapshot_id, snapshot_json, source, created_at",
     "world_plugin_instances":"plugin_id, character_id, active_profile, state_json, created_at, updated_at",
 }
@@ -48,7 +49,7 @@ class BackupManager:
             if not world: raise ValueError("世界不存在")
             payload={"format":"WorldSystemWorldExport","version":1,"world":dict(world),"tables":{}}
             for table,columns in WORLD_TABLES.items():
-                if table in {"chat_sessions","chat_messages","world_characters","world_lore","world_states","world_events","memory_summaries","memory_snapshots","world_plugin_instances"}:
+                if table in {"chat_sessions","chat_messages","world_characters","world_lore","world_states","world_events","memory_summaries","memory_entries","memory_snapshots","world_plugin_instances"}:
                     rows=c.execute(f"SELECT {columns} FROM {table} WHERE world_id=?",(world_id,)).fetchall()
                     payload["tables"][table]=[dict(r) for r in rows]
             # Include global character entities referenced by this world's local snapshots.
@@ -126,6 +127,14 @@ class BackupManager:
                 summary_map[row["summary_id"]]=new_summary_id
                 c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,?,?)",
                           (new_summary_id,new_id,row["summary_json"],json.dumps(new_ids),row["version"],row["created_at"]))
+            for row in tables.get("memory_entries",[]):
+                c.execute("""INSERT INTO memory_entries
+                    (memory_id,world_id,category,title,content,importance,pinned,tags_json,
+                     source_message_ids,source_event_ids,active,created_at,updated_at)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    ("mem_import_"+import_tag+"_"+row["memory_id"][-8:],new_id,row["category"],row["title"],
+                     row["content"],row["importance"],row["pinned"],row["tags_json"],
+                     row["source_message_ids"],row["source_event_ids"],row["active"],row["created_at"],row["updated_at"]))
             for row in tables.get("memory_snapshots",[]):
                 snapshot=json.loads(row["snapshot_json"])
                 if "restore_compressed_event_ids" in snapshot:
