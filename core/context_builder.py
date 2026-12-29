@@ -31,7 +31,9 @@ class ContextBuilder:
             characters.append({"name":char["canonical_name"],"core":char["core"],"dynamic":char["dynamic"]})
         summaries=[json.loads(r["summary_json"]) for r in reversed(summary_rows)]
         from memory.long_term_memory import LongTermMemory
-        recalled_memories = LongTermMemory(self.db).retrieve(world_id, memory_query, limit=12, max_chars=6000)
+        recalled_memories = LongTermMemory(self.db).retrieve(
+            world_id, memory_query, limit=12, max_chars=min(6000, max(400, int(context_window * 0.35)))
+        )
         recent_events=[json.loads(r["event_json"]) for r in reversed(event_rows)]
         plugin_personality=[]
         for row in plugin_rows:
