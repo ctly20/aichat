@@ -36,6 +36,7 @@ class MainWindow(QMainWindow):
         self.refresh_model_selector()
         self.load_current_world()
         self._auto_start_selected_local_model()
+        self._auto_start_selected_local_model()
 
     def _auto_register_first_local_model(self):
         """首次运行时若只有本地 GGUF 文件且尚无模型配置，自动建立默认配置。"""
@@ -72,12 +73,18 @@ class MainWindow(QMainWindow):
         if self.local_runtime_worker and self.local_runtime_worker.isRunning():
             return
         config = self.db.get_model_config(model_id)
-        if not config or config.get("provider") != "local_llama_cpp":
+        if not config:
+            return
+        if config.get("provider") != "local_llama_cpp":
+            if self.local_runtime_manager.process is not None:
+                self.local_runtime_manager.stop_server()
             return
         model_path = self.db.get_setting("local_model_path_" + model_id, "") or ""
         if not model_path and str(config.get("model_id", "")).lower().endswith(".gguf"):
             model_path = config["model_id"]
         if not model_path or not Path(model_path).is_file():
+            if self.local_runtime_manager.process is not None:
+                self.local_runtime_manager.stop_server()
             return
         self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
         self.send_btn.setEnabled(False)
