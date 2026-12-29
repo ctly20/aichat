@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from core.database import APP_DIR
+from ai.hardware_profile import detect_hardware, recommend_runtime
 
 RUNTIME_ROOT = APP_DIR / "runtime" / "llama.cpp"
 RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
@@ -184,8 +185,21 @@ class LocalRuntimeManager:
             port = available
             base = f"http://127.0.0.1:{int(port)}"
 
-        backend = "cuda" if self._has_nvidia() else "vulkan" if self._has_vulkan() else "cpu"
-        server, backend = self._download_runtime(backend)
+        profile = detect_hardware()
+        profile["vulkan_available"] = self._has_vulkan()
+        recommendation = recommend_runtime(model, context_window, profile)
+        self.last_recommendation = recommendation
+        backend = recommendation["backend"]
+        effective_context = recommendation["context_window"]
+        try:
+            server, backend = self._download_runtime(backend)
+        except Exception as first_error:
+            if backend == "cpu":
+                raise
+            server, backend = self._download_runtime("cpu")
+            recommendation["backend"] = "cpu"
+            recommendation["gpu_layers"] = 0
+            recommendation["reason"] += " GPU 运行包准备失败，已回退 CPU：" + str(first_error)
         attempts = [(server, backend)]
         last_error = None
         for executable, active_backend in attempts:
@@ -194,8 +208,8 @@ class LocalRuntimeManager:
             command = [
                 str(executable), "--model", str(model), "--alias", str(model_alias),
                 "--host", "127.0.0.1", "--port", str(int(port)),
-                "--ctx-size", str(int(context_window)),
-                "--n-gpu-layers", "99" if use_gpu else "0",
+                "--ctx-size", str(int(effective_context)),
+                "--n-gpu-layers", str(recommendation["gpu_layers"] if active_backend == backend else (99 if use_gpu else 0)),
             ]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             try:
@@ -212,7 +226,7 @@ class LocalRuntimeManager:
                         self.log_handle = log
                         self.server_url = base
                         self.current_model_path = str(model)
-                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式")
+                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式") + f"；上下文 {effective_context}；{recommendation[\"reason\"]}"
                     time.sleep(0.5)
                 else:
                     last_error = f"llama-server 启动超时，日志：{log_path}"
