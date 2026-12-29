@@ -8,7 +8,7 @@ from characters.character_manager import CharacterManager
 class ContextBuilder:
     def __init__(self, db): self.db=db
 
-    def build(self, world_id: str, context_window: int, output_reserve: int = 2048, recent_limit: int = 24, model_prompt: str = ""):
+    def build(self, world_id: str, context_window: int, output_reserve: int = 2048, recent_limit: int = 24, model_prompt: str = "", memory_query: str = ""):
         # 近期原文：默认 12 轮（24 条消息），始终只查询当前世界。
         messages=self.db.get_messages(world_id,limit=recent_limit)
         with self.db.connect() as c:
@@ -30,6 +30,8 @@ class ContextBuilder:
         for char in CharacterManager(self.db).list_world(world_id):
             characters.append({"name":char["canonical_name"],"core":char["core"],"dynamic":char["dynamic"]})
         summaries=[json.loads(r["summary_json"]) for r in reversed(summary_rows)]
+        from memory.long_term_memory import LongTermMemory
+        recalled_memories = LongTermMemory(self.db).retrieve(world_id, memory_query, limit=12, max_chars=6000)
         recent_events=[json.loads(r["event_json"]) for r in reversed(event_rows)]
         plugin_personality=[]
         for row in plugin_rows:
@@ -48,6 +50,7 @@ class ContextBuilder:
             "character_state":json.dumps(characters,ensure_ascii=False),
             "plugin_personality":json.dumps(plugin_personality,ensure_ascii=False),
             "long_term_memory":json.dumps(summaries,ensure_ascii=False),
+            "recalled_memories":json.dumps(recalled_memories,ensure_ascii=False),
             "recent_events":json.dumps(recent_events,ensure_ascii=False),
             "recent_dialogue":json.dumps(recent,ensure_ascii=False),
         }
