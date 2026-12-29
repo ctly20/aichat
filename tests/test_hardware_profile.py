@@ -26,6 +26,21 @@ class HardwareRecommendationTests(unittest.TestCase):
         self.assertEqual(result["gpu_layers"], 99)
         self.assertEqual(result["context_window"], 8192)
 
+    def test_multiple_nvidia_gpus_use_aggregate_free_vram(self):
+        model = self.make_model(12288)
+        profile = {
+            "ram_gib": 64,
+            "gpus": [
+                {"name": "GPU 0", "vram_total_gib": 24, "vram_free_gib": 20},
+                {"name": "GPU 1", "vram_total_gib": 24, "vram_free_gib": 20},
+            ],
+        }
+        result = recommend_runtime(model, 32768, profile)
+        self.assertEqual(result["backend"], "cuda")
+        self.assertEqual(result["gpu_layers"], 99)
+        self.assertEqual(result["context_window"], 32768)
+        self.assertIn("2 张 NVIDIA 显卡", result["reason"])
+
     def test_insufficient_vram_falls_back_to_cpu(self):
         model = self.make_model(4096)
         profile = {
