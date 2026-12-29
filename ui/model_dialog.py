@@ -6,19 +6,30 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, Q
     QMessageBox, QWidget, QLabel, QFileDialog, QComboBox, QInputDialog)
 from ai.api_client import OpenAICompatibleClient
 from ai.secret_store import SecretStore
+from ai.local_model_manager import model_directory, set_model_directory, scan_gguf_models
 
 PROVIDERS = [
     ("云端 OpenAI 兼容", "openai_compatible"),
     ("本地 llama.cpp", "local_llama_cpp"),
     ("本地 Ollama", "local_ollama"),
     ("本地 LM Studio", "local_lm_studio"),
-    ("本地自定义兼容接口", "local_openai_compatible"),
+    ("本地 LocalAI", "local_localai"),
+    ("本地 Jan", "local_jan"),
+    ("本地 GPT4All", "local_gpt4all"),
+    ("本地 KoboldCpp", "local_koboldcpp"),
+    ("本地 Text Generation WebUI", "local_textgen"),
+    ("本地自定义 OpenAI 兼容接口", "local_openai_compatible"),
 ]
 
 PRESETS = {
     "llama.cpp": ("http://127.0.0.1:9931/v1", "local_llama_cpp"),
     "Ollama": ("http://127.0.0.1:11434/v1", "local_ollama"),
     "LM Studio": ("http://127.0.0.1:1234/v1", "local_lm_studio"),
+    "LocalAI": ("http://127.0.0.1:8080/v1", "local_localai"),
+    "Jan": ("http://127.0.0.1:1337/v1", "local_jan"),
+    "GPT4All": ("http://127.0.0.1:4891/v1", "local_gpt4all"),
+    "KoboldCpp": ("http://127.0.0.1:5001/v1", "local_koboldcpp"),
+    "Text Generation WebUI": ("http://127.0.0.1:5000/v1", "local_textgen"),
 }
 
 class TestWorker(QThread):
@@ -48,13 +59,26 @@ class ModelDialog(QDialog):
     def __init__(self, db, parent=None, local_only=False):
         super().__init__(parent)
         self.db=db; self.secret_store=SecretStore(); self.current_id=None; self.local_only=local_only
-        self.setWindowTitle("本地 AI 管理" if local_only else "模型管理"); self.resize(920, 640)
+        self.setWindowTitle("本地 AI 管理" if local_only else "模型管理"); self.resize(1020, 720)
         root=QHBoxLayout(self)
         left=QVBoxLayout(); self.list=QListWidget(); self.list.currentItemChanged.connect(self.load_selected)
         left.addWidget(QLabel("已配置本地 AI" if local_only else "已配置模型")); left.addWidget(self.list,1)
         add=QPushButton("＋ 添加本地 AI" if local_only else "＋ 添加模型"); add.clicked.connect(self.new_model); left.addWidget(add)
         import_btn=QPushButton("导入 JSON 配置"); import_btn.clicked.connect(self.import_config); left.addWidget(import_btn)
         delete=QPushButton("删除所选配置"); delete.clicked.connect(self.delete_model); left.addWidget(delete)
+        if local_only:
+            left.addWidget(QLabel("本地模型文件库（GGUF）"))
+            self.folder_label=QLabel()
+            self.folder_label.setWordWrap(True)
+            left.addWidget(self.folder_label)
+            folder_btn=QPushButton("选择模型文件夹…"); folder_btn.clicked.connect(self.choose_model_folder); left.addWidget(folder_btn)
+            scan_btn=QPushButton("扫描文件夹中的 GGUF 模型"); scan_btn.clicked.connect(self.scan_local_models); left.addWidget(scan_btn)
+            self.file_models=QListWidget(); self.file_models.setMinimumHeight(130)
+            self.file_models.itemDoubleClicked.connect(self.use_local_model_file)
+            left.addWidget(self.file_models,1)
+            use_file=QPushButton("使用选中的模型文件"); use_file.clicked.connect(lambda:self.use_local_model_file(self.file_models.currentItem()))
+            left.addWidget(use_file)
+            self.scan_local_models()
         root.addLayout(left,1)
         formw=QWidget(); form=QFormLayout(formw)
         self.name=QLineEdit()
@@ -100,11 +124,41 @@ class ModelDialog(QDialog):
         if self.list.count() and self.list.currentRow()<0: self.list.setCurrentRow(0)
         if not self.list.count(): self.new_model()
 
+    def choose_model_folder(self):
+        current=str(model_directory(self.db))
+        path=QFileDialog.getExistingDirectory(self,"选择本地模型文件夹",current)
+        if not path: return
+        try:
+            set_model_directory(self.db,path)
+            self.scan_local_models()
+        except Exception as e: QMessageBox.warning(self,"文件夹设置失败",str(e))
+
+    def scan_local_models(self):
+        if not self.local_only: return
+        folder=model_directory(self.db)
+        self.folder_label.setText(f"当前目录：{folder}")
+        self.file_models.clear()
+        models=scan_gguf_models(folder)
+        for model in models:
+            item=QListWidgetItem(f"{model['name']}  ·  {model['size_text']}")
+            item.setData(Qt.UserRole,model)
+            self.file_models.addItem(item)
+        if not models:
+            self.file_models.addItem("未发现 GGUF 文件。可将模型放入此目录，或选择其他文件夹。")
+
+    def use_local_model_file(self,item):
+        if item is None: return
+        model=item.data(Qt.UserRole)
+        if not isinstance(model,dict): return
+        self.name.setText(model["name"])
+        self.model.setText(model["path"])
+        self.provider.setCurrentIndex(max(0,self.provider.findData("local_llama_cpp")))
+        self.base.setText("http://127.0.0.1:9931/v1")
+        QMessageBox.information(self,"已载入模型文件","已填入 GGUF 文件信息。还需要运行 llama.cpp 的 llama-server，并确保它加载了同一个模型文件；然后获取服务模型列表，确认模型 ID 后保存配置。")
+
     def on_provider_changed(self, index):
         provider=self.provider.currentData()
-        defaults={"local_llama_cpp":"http://127.0.0.1:9931/v1",
-                  "local_ollama":"http://127.0.0.1:11434/v1",
-                  "local_lm_studio":"http://127.0.0.1:1234/v1"}
+        defaults={value:url for url,value in PRESETS.values()}
         if provider in defaults and (not self.base.text().strip() or self.base.text().startswith("https://api.openai.com")):
             self.base.setText(defaults[provider])
 
