@@ -37,6 +37,8 @@ class ContextBuilder:
         )
         recent_events=[json.loads(r["event_json"]) for r in reversed(event_rows)]
         npc_context=NPCDirector(self.db).build_context(world_id)
+        from core.world_simulation import WorldSimulation
+        simulation_context = WorldSimulation(self.db).context(world_id)
         plugin_personality=[]
         for row in plugin_rows:
             definition=json.loads(row["definition_json"]); dynamic=json.loads(row["dynamic_json"])
@@ -53,6 +55,7 @@ class ContextBuilder:
             "world_state":json.dumps(state,ensure_ascii=False),
             "character_state":json.dumps(characters,ensure_ascii=False),
             "npc_agency":json.dumps(npc_context,ensure_ascii=False),
+            "world_simulation":json.dumps(simulation_context,ensure_ascii=False),
             "plugin_personality":json.dumps(plugin_personality,ensure_ascii=False),
             "long_term_memory":json.dumps(summaries,ensure_ascii=False),
             "recalled_memories":json.dumps(recalled_memories,ensure_ascii=False),
