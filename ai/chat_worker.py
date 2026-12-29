@@ -74,7 +74,7 @@ class ChatWorker(QThread):
                 from memory.long_term_memory import LongTermMemory
                 LongTermMemory(self.db).extract_from_turn(
                     client, self.model_config, self.world_id,
-                    "主角：" + self.user_text + "\\n系统：" + answer
+                    "主角：" + self.user_text + "\n系统：" + answer
                 )
             except Exception as exc:
                 self.analysis_warning.emit("长期记忆提取未完成：" + str(exc)[:400])
