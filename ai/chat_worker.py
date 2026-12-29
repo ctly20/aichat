@@ -23,7 +23,8 @@ class ChatWorker(QThread):
             client = OpenAICompatibleClient(self.model_config["base_url"], secret)
             packet = ContextBuilder(self.db).build(
                 self.world_id, self.model_config.get("context_window", 8192),
-                self.model_config.get("max_output_tokens", 2048), model_prompt=self.model_config.get("system_prompt", "")
+                self.model_config.get("max_output_tokens", 2048), model_prompt=self.model_config.get("system_prompt", ""),
+                memory_query=self.user_text
             )
             periodic_check=(self.db.world_message_count(self.world_id)>0 and self.db.world_message_count(self.world_id)%40==0)
             if packet["usage"]["should_compress"] or periodic_check:
@@ -32,7 +33,8 @@ class ChatWorker(QThread):
                     AutoCompressor(self.db, client, self.model_config).run_if_needed(self.world_id, packet["usage"]["ratio"],force=periodic_check)
                     packet = ContextBuilder(self.db).build(
                         self.world_id, self.model_config.get("context_window", 8192),
-                        self.model_config.get("max_output_tokens", 2048), model_prompt=self.model_config.get("system_prompt", "")
+                        self.model_config.get("max_output_tokens", 2048), model_prompt=self.model_config.get("system_prompt", ""),
+                        memory_query=self.user_text
                     )
                 except Exception:
                     # 自动压缩失败不能中断玩家当前回合；原始记录仍完整保留。
@@ -42,7 +44,7 @@ class ChatWorker(QThread):
                 packet = ContextBuilder(self.db).build(
                     self.world_id, self.model_config.get("context_window", 8192),
                     self.model_config.get("max_output_tokens", 2048), recent_limit=12,
-                    model_prompt=self.model_config.get("system_prompt", "")
+                    model_prompt=self.model_config.get("system_prompt", ""), memory_query=self.user_text
                 )
             if packet["usage"]["ratio"] >= 1:
                 raise ValueError("当前世界硬设定与记忆仍超过模型可用上下文。请更换更大上下文模型或整理世界观条目。")
@@ -68,6 +70,14 @@ class ChatWorker(QThread):
                 WorldAnalyzer(self.db, client, self.model_config).analyze(self.world_id, dialogue)
             except Exception as exc:
                 self.analysis_warning.emit(str(exc)[:500])
+            try:
+                from memory.long_term_memory import LongTermMemory
+                LongTermMemory(self.db).extract_from_turn(
+                    client, self.model_config, self.world_id,
+                    "主角：" + self.user_text + "\\n系统：" + answer
+                )
+            except Exception as exc:
+                self.analysis_warning.emit("长期记忆提取未完成：" + str(exc)[:400])
             finally:
                 self.analysis_finished.emit(self.world_id)
         except Exception as exc:
