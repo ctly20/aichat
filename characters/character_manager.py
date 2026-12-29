@@ -89,6 +89,20 @@ class CharacterManager:
             c.execute("INSERT OR IGNORE INTO character_events(world_id,character_id,event_id) SELECT world_id,?,event_id FROM character_events WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
             c.execute("DELETE FROM world_plugin_instances WHERE world_id=? AND character_id=? AND plugin_id IN (SELECT plugin_id FROM world_plugin_instances WHERE world_id=? AND character_id=?)",(world_id,remove_id,world_id,keep_id))
             c.execute("UPDATE world_plugin_instances SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
+            # Preserve directed relationships when duplicate character records are merged.
+            rels=c.execute("SELECT * FROM character_relationships WHERE world_id=? AND (from_character_id=? OR to_character_id=?)",
+                           (world_id,remove_id,remove_id)).fetchall()
+            for rel in rels:
+                left=keep_id if rel["from_character_id"]==remove_id else rel["from_character_id"]
+                right=keep_id if rel["to_character_id"]==remove_id else rel["to_character_id"]
+                c.execute("DELETE FROM character_relationships WHERE relationship_id=?",(rel["relationship_id"],))
+                if left!=right:
+                    c.execute("""INSERT INTO character_relationships
+                        (relationship_id,world_id,from_character_id,to_character_id,relation_type,description,strength,status,source,updated_at)
+                        VALUES(?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(world_id,from_character_id,to_character_id,relation_type)
+                        DO UPDATE SET description=excluded.description,strength=excluded.strength,status=excluded.status,updated_at=excluded.updated_at""",
+                        ("rel_"+uuid.uuid4().hex[:12],world_id,left,right,rel["relation_type"],rel["description"],rel["strength"],rel["status"],rel["source"],now_iso()))
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
