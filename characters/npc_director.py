@@ -31,9 +31,8 @@ class NPCDirector:
         npcs = []
         for item in roster:
             core, dynamic = item["core"], item["dynamic"]
-            if dynamic.get("autonomy_enabled", True) is False:
-                continue
             npcs.append({
+                "autonomy_enabled": dynamic.get("autonomy_enabled", True) is not False,
                 "name": item["canonical_name"],
                 "identity": core.get("identity", "未知"),
                 "personality": core.get("personality", []),
