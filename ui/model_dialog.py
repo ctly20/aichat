@@ -235,8 +235,14 @@ class ModelDialog(QDialog):
             cfg=self._values(); mid=self.db.save_model_config(cfg)
             if self.key.text().strip(): self.secret_store.set_secret(mid,self.key.text().strip())
             self.current_id=mid
-            if self.selected_model_path: self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
-            elif self.provider.currentData()=='local_llama_cpp': self.db.set_setting('local_model_path_'+mid,'')
+            if self.provider.currentData()=='local_llama_cpp' and self.selected_model_path:
+                self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
+            elif self.provider.currentData()=='local_llama_cpp':
+                self.db.set_setting('local_model_path_'+mid,'')
+            else:
+                self.db.set_setting('local_model_path_'+mid,'')
+            if cfg["is_default"]:
+                self.db.set_setting("selected_model_id",mid)
             self.key.clear(); self.refresh(mid)
             QMessageBox.information(self,"保存成功","模型配置已保存在本机。API Key 保存至系统凭据库。")
         except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
