@@ -81,8 +81,9 @@ class WorldSimulation:
         state["world_phase"] = self._phase(clock["minute_of_day"])
         if clock["day"] != old_day:
             state["weather"] = self._weather_for_day(world_id, clock["day"])
-            self._apply_schedules(world_id, clock)
+        self._apply_schedules(world_id, clock)
         self.states.save_state(world_id, state)
+        self._activate_due_events(world_id, clock["day"])
         self._record_event(world_id, {
             "type": "time_advance", "time": self._time_text(clock),
             "summary": f"世界时间推进 {amount} 分钟。", "result": reason,
@@ -141,6 +142,23 @@ class WorldSimulation:
             if isinstance(item, dict):
                 created.append(self.schedule_event(world_id, item, parent_event_id=event_id))
         return created
+
+    def _activate_due_events(self, world_id, day):
+        with self.db.connect() as c:
+            rows = c.execute("SELECT event_id,event_json FROM world_events WHERE world_id=?", (world_id,)).fetchall()
+            for row in rows:
+                event = json.loads(row["event_json"])
+                if event.get("scheduled") and not event.get("triggered") and int(event.get("trigger_day", 999999)) <= day:
+                    event["triggered"] = True
+                    event["triggered_at"] = now_iso()
+                    c.execute("UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
+                              (json.dumps(event, ensure_ascii=False), row["event_id"], world_id))
+                    state = self.states.get_state(world_id)
+                    active = state.get("active_events", [])
+                    if row["event_id"] not in active:
+                        active.append(row["event_id"])
+                        state["active_events"] = active[-50:]
+                        self.states.save_state(world_id, state)
 
     def _record_event(self, world_id, event):
         event.setdefault("event_id", "sim_" + uuid.uuid4().hex[:12])
