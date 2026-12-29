@@ -1,0 +1,75 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.database import Database
+from core.backup_manager import BackupManager
+from characters.character_manager import CharacterManager
+from characters.npc_director import NPCDirector
+from core.context_builder import ContextBuilder
+
+
+class CharacterNPCSystemTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(Path(self.tmp.name) / "world.db")
+        self.world_id = self.db.list_worlds()[0]["world_id"]
+        self.manager = CharacterManager(self.db)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_directional_relationships_are_world_scoped(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        rid = self.manager.set_relationship(self.world_id, a, b, "信任", "共同守密", 65)
+        self.assertEqual(self.manager.list_relationships(self.world_id, a)[0]["relationship_id"], rid)
+        self.assertEqual(self.manager.list_relationships(self.world_id, a)[0]["to_name"], "诺亚")
+        other = self.db.create_world("隔离世界", activate=True)
+        self.assertEqual(self.manager.list_relationships(other), [])
+        with self.assertRaises(ValueError):
+            self.manager.set_relationship(other, a, b, "朋友")
+
+    def test_npc_context_contains_goals_knowledge_and_relationships(self):
+        a = self.manager.create(self.world_id, "艾琳",
+            {"name": "艾琳", "motivations": ["保护家人"], "secrets": ["藏有钥匙"]},
+            {"goals": ["调查地下室"], "knowledge": ["听到夜间脚步"], "current_intention": "寻找线索"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"}, {"autonomy_enabled": False})
+        self.manager.set_relationship(self.world_id, a, b, "怀疑", "艾琳不完全信任诺亚", -30)
+        context = NPCDirector(self.db).build_context(self.world_id)
+        self.assertEqual(len(context["npc_profiles"]), 1)
+        self.assertEqual(context["npc_profiles"][0]["goals"], ["调查地下室"])
+        self.assertEqual(context["npc_profiles"][0]["secrets"], ["藏有钥匙"])
+        self.assertEqual(context["character_relationships"][0]["type"], "怀疑")
+        packet = ContextBuilder(self.db).build(self.world_id, 8192, 1024)
+        self.assertIn("npc_agency", packet["sections"])
+        self.assertIn("艾琳", packet["sections"]["npc_agency"])
+
+    def test_manual_npc_fields_are_protected_from_auto_updates(self):
+        cid = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, {"goals": ["手动目标"]})
+        self.manager.update_npc_profile(self.world_id, cid, {"goals": ["手动目标"], "current_intention": "守门"})
+        changed = NPCDirector(self.db).apply_updates(self.world_id, [
+            {"name": "艾琳", "goals": ["AI 改写目标"], "current_intention": "离开"}
+        ])
+        self.assertEqual(changed, 0)
+        item = self.manager.list_world(self.world_id)[0]
+        self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
+        self.assertEqual(item["dynamic"]["current_intention"], "守门")
+
+    def test_relationship_export_import(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.set_relationship(self.world_id, a, b, "朋友", "从小认识", 80)
+        path = Path(self.tmp.name) / "world.json"
+        backup = BackupManager(self.db)
+        backup.export_world(self.world_id, path)
+        imported = backup.import_world(path, "关系导入世界")
+        rels = self.manager.list_relationships(imported)
+        self.assertEqual(len(rels), 1)
+        self.assertEqual(rels[0]["description"], "从小认识")
+        self.assertEqual(rels[0]["strength"], 80)
+
+
+if __name__ == "__main__":
+    unittest.main()
