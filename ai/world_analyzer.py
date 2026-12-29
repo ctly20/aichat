@@ -57,7 +57,7 @@ class WorldAnalyzer:
                         if core.get(k) in (None,'','未知',[]) and v not in (None,'','未知',[]): core[k]=v
                     core.setdefault('source_priority','auto')
                     manager.update_core(world_id,old['character_id'],core,source='auto')
-                dynamic=old['dynamic']; manual_fields=set(dynamic.get('_manual_fields',[]))
+                dynamic=old['dynamic']; manual_fields=set(dynamic.get('_manual_fields',[])) | set(dynamic.get('_npc_manual_fields',[]))
                 for k,v in item_dynamic.items():
                     if k=="affection": continue  # 既有角色好感度只能通过有依据且限幅的 delta 更新。
                     if k=="current_personality_stage":
