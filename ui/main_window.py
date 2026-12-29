@@ -43,7 +43,7 @@ class MainWindow(QMainWindow):
     def _prompt_first_run_model_setup(self):
         answer = QMessageBox.question(
             self, "首次本地 AI 设置",
-            f"尚未配置 AI 模型。是否现在选择已有 GGUF 模型文件夹并设置本地 AI？\\n默认模型目录：{model_directory(self.db)}",
+            f"尚未配置 AI 模型。是否现在选择已有 GGUF 模型文件夹并设置本地 AI？\n默认模型目录：{model_directory(self.db)}",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
         )
         if answer == QMessageBox.Yes:
