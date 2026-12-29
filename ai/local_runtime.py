@@ -173,10 +173,6 @@ class LocalRuntimeManager:
 
         server, gpu_build = self._download_runtime(prefer_gpu=self._has_nvidia())
         attempts = [(server, gpu_build)]
-        if gpu_build:
-            cpu_server, _ = self._download_runtime(prefer_gpu=False)
-            attempts.append((cpu_server, False))
-
         last_error = None
         for executable, use_gpu in attempts:
             log_path = self.root / "llama-server.log"
@@ -214,6 +210,12 @@ class LocalRuntimeManager:
                 log.close()
             except Exception as exc:
                 last_error = str(exc)
+            if use_gpu and len(attempts) == 1:
+                try:
+                    cpu_server, _ = self._download_runtime(prefer_gpu=False)
+                    attempts.append((cpu_server, False))
+                except Exception as exc:
+                    last_error = f"{last_error}；CPU 回退运行包准备失败：{exc}"
         raise RuntimeErrorDetail(last_error or "llama-server 启动失败。")
 
     def stop_server(self):
