@@ -1,0 +1,259 @@
+"""Download and manage the official Windows llama.cpp runtime on first use."""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from pathlib import Path
+from urllib.parse import urlparse
+
+from core.database import APP_DIR
+
+RUNTIME_ROOT = APP_DIR / "runtime" / "llama.cpp"
+RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
+USER_AGENT = "WorldSystem-LocalRuntime/1.0"
+
+
+class RuntimeErrorDetail(RuntimeError):
+    pass
+
+
+def _request(url, timeout=30):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _windows_asset(releases, backend):
+    for release in releases:
+        assets = release.get("assets", [])
+        if backend == "cuda":
+            main = next((a for a in assets if "bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()), None)
+            cudart = next((a for a in assets if "cudart-llama-bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()), None)
+            if main and cudart:
+                return release.get("tag_name", "latest"), [main, cudart]
+        if backend == "vulkan":
+            vulkan = next((a for a in assets if "bin-win-vulkan-x64.zip" in a.get("name", "").lower()), None)
+            if vulkan:
+                return release.get("tag_name", "latest"), [vulkan]
+        if backend == "cpu":
+            cpu = next((a for a in assets if "bin-win-cpu-x64.zip" in a.get("name", "").lower()), None)
+            if cpu:
+                return release.get("tag_name", "latest"), [cpu]
+    raise RuntimeErrorDetail(f"未能从 llama.cpp 官方发布页找到 Windows x64 的 {backend} 运行包。")
+
+
+class LocalRuntimeManager:
+    def __init__(self, root=None):
+        self.root = Path(root) if root else RUNTIME_ROOT
+        self.process = None
+        self.log_handle = None
+        self.current_model_path = None
+        self.server_url = "http://127.0.0.1:9931"
+
+    def _runtime_dir(self, tag, asset_name):
+        name = asset_name.lower()
+        flavor = "cuda" if "cuda" in name else "vulkan" if "vulkan" in name else "cpu"
+        return self.root / f"{tag}-{flavor}"
+
+    def _find_server(self, folder):
+        matches = list(Path(folder).rglob("llama-server.exe"))
+        return matches[0] if matches else None
+
+    def _find_installed_runtime(self, backend="cpu"):
+        if not self.root.exists():
+            return None
+        flavors = {"cuda": ("cuda", "vulkan", "cpu"),
+                   "vulkan": ("vulkan", "cpu"),
+                   "cpu": ("cpu",)}.get(backend, ("cpu",))
+        for flavor in flavors:
+            folders = sorted(
+                (p for p in self.root.iterdir() if p.is_dir() and p.name.endswith("-" + flavor)),
+                key=lambda p: p.name, reverse=True
+            )
+            for folder in folders:
+                if not (folder / "runtime.complete").is_file():
+                    continue
+                server = self._find_server(folder)
+                if server:
+                    return server, flavor
+        return None
+
+    def _download_runtime(self, backend="cpu"):
+        installed = self._find_installed_runtime(backend)
+        if installed:
+            return installed
+        try:
+            with _request(RELEASES_API, timeout=25) as response:
+                releases = json.loads(response.read().decode("utf-8"))
+        except Exception as exc:
+            raise RuntimeErrorDetail(f"无法读取 llama.cpp 官方版本信息：{exc}") from exc
+
+        tag, assets = _windows_asset(releases, backend)
+        asset = assets[0]
+        target = self._runtime_dir(tag, asset["name"])
+        self.root.mkdir(parents=True, exist_ok=True)
+        archives = []
+        try:
+            staging = target.with_name(target.name + ".extracting")
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True, exist_ok=True)
+            for download_asset in assets:
+                archive = self.root / f"{tag}-{download_asset['name']}"
+                req = urllib.request.Request(download_asset["browser_download_url"], headers={"User-Agent": USER_AGENT})
+                with urllib.request.urlopen(req, timeout=180) as response, archive.open("wb") as output:
+                    shutil.copyfileobj(response, output)
+                if archive.stat().st_size < 1024:
+                    raise RuntimeErrorDetail(f"下载的运行组件不完整：{download_asset['name']}")
+                archives.append(archive)
+                with zipfile.ZipFile(archive) as bundle:
+                    root_resolved = staging.resolve()
+                    for member in bundle.infolist():
+                        destination = (staging / member.filename).resolve()
+                        if root_resolved not in destination.parents and destination != root_resolved:
+                            raise RuntimeErrorDetail("运行包包含不安全的文件路径，已停止解压。")
+                    bundle.extractall(staging)
+            server = self._find_server(staging)
+            if not server:
+                raise RuntimeErrorDetail("运行包中没有找到 llama-server.exe。")
+            (staging / "runtime.complete").write_text(tag, encoding="utf-8")
+            if target.exists():
+                shutil.rmtree(target, ignore_errors=True)
+            staging.replace(target)
+            for archive in archives:
+                archive.unlink(missing_ok=True)
+            server = self._find_server(target)
+            return server, backend
+        except Exception as exc:
+            for archive in archives:
+                archive.unlink(missing_ok=True)
+            raise RuntimeErrorDetail(f"下载或安装 llama.cpp 运行环境失败：{exc}") from exc
+
+    @staticmethod
+    def _port_available(port):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", int(port)))
+            return True
+        except OSError:
+            return False
+
+    @staticmethod
+    def _health(url, timeout=1.5):
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=timeout) as response:
+                return response.status == 200
+        except Exception:
+            return False
+
+    @staticmethod
+    def _has_vulkan():
+        windows = Path(os.environ.get("WINDIR", "C:/Windows"))
+        return (windows / "System32" / "vulkan-1.dll").is_file() or bool(shutil.which("vulkan-1.dll"))
+
+    @staticmethod
+    def _has_nvidia():
+        executable = shutil.which("nvidia-smi")
+        if not executable:
+            return False
+        try:
+            result = subprocess.run([executable, "-L"], capture_output=True, timeout=5, check=False)
+            return result.returncode == 0 and bool(result.stdout.strip())
+        except Exception:
+            return False
+
+    def start_server(self, model_path, model_alias, context_window=8192, port=9931):
+        model = Path(model_path).expanduser().resolve()
+        if not model.is_file() or model.suffix.lower() != ".gguf":
+            raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
+        base = f"http://127.0.0.1:{int(port)}"
+        if self.process and self.process.poll() is None:
+            if self.current_model_path == str(model) and self._health(base):
+                return base, "本地模型已在运行"
+            self.stop_server()
+        if self._health(base):
+            return base, "检测到已有本地模型服务"
+        if not self._port_available(port):
+            available = next((p for p in range(int(port) + 1, int(port) + 21) if self._port_available(p)), None)
+            if available is None:
+                raise RuntimeErrorDetail("默认本地 AI 端口已被占用，且附近没有可用端口。")
+            port = available
+            base = f"http://127.0.0.1:{int(port)}"
+
+        backend = "cuda" if self._has_nvidia() else "vulkan" if self._has_vulkan() else "cpu"
+        server, backend = self._download_runtime(backend)
+        attempts = [(server, backend)]
+        last_error = None
+        for executable, active_backend in attempts:
+            use_gpu = active_backend in ("cuda", "vulkan")
+            log_path = self.root / "llama-server.log"
+            command = [
+                str(executable), "--model", str(model), "--alias", str(model_alias),
+                "--host", "127.0.0.1", "--port", str(int(port)),
+                "--ctx-size", str(int(context_window)),
+                "--n-gpu-layers", "99" if use_gpu else "0",
+            ]
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            try:
+                log = open(log_path, "a", encoding="utf-8", errors="replace")
+                process = subprocess.Popen(command, cwd=str(executable.parent),
+                    stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
+                deadline = time.monotonic() + 180
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        last_error = f"llama-server 已退出（代码 {process.returncode}），日志：{log_path}"
+                        break
+                    if self._health(base):
+                        self.process = process
+                        self.log_handle = log
+                        self.server_url = base
+                        self.current_model_path = str(model)
+                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式")
+                    time.sleep(0.5)
+                else:
+                    last_error = f"llama-server 启动超时，日志：{log_path}"
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                log.close()
+            except Exception as exc:
+                last_error = str(exc)
+            if use_gpu:
+                next_backend = "vulkan" if active_backend == "cuda" and self._has_vulkan() else "cpu"
+                if next_backend not in [kind for _, kind in attempts]:
+                    try:
+                        fallback_server, _ = self._download_runtime(next_backend)
+                        attempts.append((fallback_server, next_backend))
+                    except Exception as exc:
+                        last_error = f"{last_error}；{next_backend} 回退运行包准备失败：{exc}"
+                        if next_backend == "vulkan" and "cpu" not in [kind for _, kind in attempts]:
+                            try:
+                                cpu_server, _ = self._download_runtime("cpu")
+                                attempts.append((cpu_server, "cpu"))
+                            except Exception as cpu_exc:
+                                last_error = f"{last_error}；CPU 回退运行包准备失败：{cpu_exc}"
+        raise RuntimeErrorDetail(last_error or "llama-server 启动失败。")
+
+    def stop_server(self):
+        process = self.process
+        self.process = None
+        self.current_model_path = None
+        if process and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        if self.log_handle:
+            try:
+                self.log_handle.close()
+            except Exception:
+                pass
+            self.log_handle = None

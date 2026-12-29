@@ -6,19 +6,36 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, Q
     QMessageBox, QWidget, QLabel, QFileDialog, QComboBox, QInputDialog)
 from ai.api_client import OpenAICompatibleClient
 from ai.secret_store import SecretStore
+from ai.local_model_manager import model_directory, set_model_directory, scan_gguf_models
 
 PROVIDERS = [
     ("云端 OpenAI 兼容", "openai_compatible"),
     ("本地 llama.cpp", "local_llama_cpp"),
     ("本地 Ollama", "local_ollama"),
     ("本地 LM Studio", "local_lm_studio"),
-    ("本地自定义兼容接口", "local_openai_compatible"),
+    ("本地 LocalAI", "local_localai"),
+    ("本地 Jan", "local_jan"),
+    ("本地 GPT4All", "local_gpt4all"),
+    ("本地 KoboldCpp", "local_koboldcpp"),
+    ("本地 Text Generation WebUI", "local_textgen"),
+    ("本地 vLLM", "local_vllm"),
+    ("本地 SGLang", "local_sglang"),
+    ("本地 llama-box", "local_llama_box"),
+    ("本地自定义 OpenAI 兼容接口", "local_openai_compatible"),
 ]
 
 PRESETS = {
     "llama.cpp": ("http://127.0.0.1:9931/v1", "local_llama_cpp"),
     "Ollama": ("http://127.0.0.1:11434/v1", "local_ollama"),
     "LM Studio": ("http://127.0.0.1:1234/v1", "local_lm_studio"),
+    "LocalAI": ("http://127.0.0.1:8080/v1", "local_localai"),
+    "Jan": ("http://127.0.0.1:1337/v1", "local_jan"),
+    "GPT4All": ("http://127.0.0.1:4891/v1", "local_gpt4all"),
+    "KoboldCpp": ("http://127.0.0.1:5001/v1", "local_koboldcpp"),
+    "Text Generation WebUI": ("http://127.0.0.1:5000/v1", "local_textgen"),
+    "vLLM": ("http://127.0.0.1:8000/v1", "local_vllm"),
+    "SGLang": ("http://127.0.0.1:30000/v1", "local_sglang"),
+    "llama-box": ("http://127.0.0.1:8080/v1", "local_llama_box"),
 }
 
 class TestWorker(QThread):
@@ -47,14 +64,27 @@ class ModelsWorker(QThread):
 class ModelDialog(QDialog):
     def __init__(self, db, parent=None, local_only=False):
         super().__init__(parent)
-        self.db=db; self.secret_store=SecretStore(); self.current_id=None; self.local_only=local_only
-        self.setWindowTitle("本地 AI 管理" if local_only else "模型管理"); self.resize(920, 640)
+        self.db=db; self.secret_store=SecretStore(); self.current_id=None; self.local_only=local_only; self.selected_model_path=None
+        self.setWindowTitle("本地 AI 管理" if local_only else "模型管理"); self.resize(1020, 720)
         root=QHBoxLayout(self)
         left=QVBoxLayout(); self.list=QListWidget(); self.list.currentItemChanged.connect(self.load_selected)
         left.addWidget(QLabel("已配置本地 AI" if local_only else "已配置模型")); left.addWidget(self.list,1)
         add=QPushButton("＋ 添加本地 AI" if local_only else "＋ 添加模型"); add.clicked.connect(self.new_model); left.addWidget(add)
         import_btn=QPushButton("导入 JSON 配置"); import_btn.clicked.connect(self.import_config); left.addWidget(import_btn)
         delete=QPushButton("删除所选配置"); delete.clicked.connect(self.delete_model); left.addWidget(delete)
+        if local_only:
+            left.addWidget(QLabel("本地模型文件库（GGUF）"))
+            self.folder_label=QLabel()
+            self.folder_label.setWordWrap(True)
+            left.addWidget(self.folder_label)
+            folder_btn=QPushButton("选择模型文件夹…"); folder_btn.clicked.connect(self.choose_model_folder); left.addWidget(folder_btn)
+            scan_btn=QPushButton("扫描文件夹中的 GGUF 模型"); scan_btn.clicked.connect(self.scan_local_models); left.addWidget(scan_btn)
+            self.file_models=QListWidget(); self.file_models.setMinimumHeight(130)
+            self.file_models.itemDoubleClicked.connect(self.use_local_model_file)
+            left.addWidget(self.file_models,1)
+            use_file=QPushButton("使用选中的模型文件"); use_file.clicked.connect(lambda:self.use_local_model_file(self.file_models.currentItem()))
+            left.addWidget(use_file)
+            self.scan_local_models()
         root.addLayout(left,1)
         formw=QWidget(); form=QFormLayout(formw)
         self.name=QLineEdit()
@@ -100,11 +130,41 @@ class ModelDialog(QDialog):
         if self.list.count() and self.list.currentRow()<0: self.list.setCurrentRow(0)
         if not self.list.count(): self.new_model()
 
+    def choose_model_folder(self):
+        current=str(model_directory(self.db))
+        path=QFileDialog.getExistingDirectory(self,"选择本地模型文件夹",current)
+        if not path: return
+        try:
+            set_model_directory(self.db,path)
+            self.scan_local_models()
+        except Exception as e: QMessageBox.warning(self,"文件夹设置失败",str(e))
+
+    def scan_local_models(self):
+        if not self.local_only: return
+        folder=model_directory(self.db)
+        self.folder_label.setText(f"当前目录：{folder}")
+        self.file_models.clear()
+        models=scan_gguf_models(folder)
+        for model in models:
+            item=QListWidgetItem(f"{model['name']}  ·  {model['size_text']}")
+            item.setData(Qt.UserRole,model)
+            self.file_models.addItem(item)
+        if not models:
+            self.file_models.addItem("未发现 GGUF 文件。可将模型放入此目录，或选择其他文件夹。")
+
+    def use_local_model_file(self,item):
+        if item is None: return
+        model=item.data(Qt.UserRole)
+        if not isinstance(model,dict): return
+        self.name.setText(model["name"])
+        self.model.setText(model["name"]); self.selected_model_path=model["path"]
+        self.provider.setCurrentIndex(max(0,self.provider.findData("local_llama_cpp")))
+        self.base.setText("http://127.0.0.1:9931/v1")
+        QMessageBox.information(self,"已载入模型文件","已选择 GGUF 文件。保存配置后，世界系统会在启动时自动准备 llama.cpp 并加载该模型。首次准备运行环境需要联网下载官方运行包。")
+
     def on_provider_changed(self, index):
         provider=self.provider.currentData()
-        defaults={"local_llama_cpp":"http://127.0.0.1:9931/v1",
-                  "local_ollama":"http://127.0.0.1:11434/v1",
-                  "local_lm_studio":"http://127.0.0.1:1234/v1"}
+        defaults={value:url for url,value in PRESETS.values()}
         if provider in defaults and (not self.base.text().strip() or self.base.text().startswith("https://api.openai.com")):
             self.base.setText(defaults[provider])
 
@@ -140,7 +200,7 @@ class ModelDialog(QDialog):
         except Exception as e: QMessageBox.warning(self,"导入失败",str(e))
 
     def new_model(self):
-        self.current_id=None; self.name.clear(); self.model.clear(); self.key.clear()
+        self.current_id=None; self.selected_model_path=None; self.name.clear(); self.model.clear(); self.key.clear()
         self.provider.setCurrentIndex(0)
         if self.local_only: self.preset.setCurrentIndex(0)
         self.base.setText("http://127.0.0.1:9931/v1" if self.local_only else "https://api.openai.com/v1")
@@ -153,7 +213,7 @@ class ModelDialog(QDialog):
         mid=current.data(Qt.UserRole); cfg=self.db.get_model_config(mid)
         if not cfg: return
         self.current_id=mid; self.name.setText(cfg['display_name']); self.base.setText(cfg['base_url'])
-        self.model.setText(cfg['model_id']); self.key.clear()
+        self.model.setText(cfg['model_id']); self.selected_model_path=self.db.get_setting('local_model_path_'+mid, '') or None; self.key.clear()
         idx=self.provider.findData(cfg.get("provider","openai_compatible"))
         if idx>=0: self.provider.setCurrentIndex(idx)
         self.temp.setValue(cfg['temperature']); self.maxout.setValue(cfg['max_output_tokens'])
@@ -174,7 +234,16 @@ class ModelDialog(QDialog):
         try:
             cfg=self._values(); mid=self.db.save_model_config(cfg)
             if self.key.text().strip(): self.secret_store.set_secret(mid,self.key.text().strip())
-            self.current_id=mid; self.key.clear(); self.refresh(mid)
+            self.current_id=mid
+            if self.provider.currentData()=='local_llama_cpp' and self.selected_model_path:
+                self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
+            elif self.provider.currentData()=='local_llama_cpp':
+                self.db.set_setting('local_model_path_'+mid,'')
+            else:
+                self.db.set_setting('local_model_path_'+mid,'')
+            if cfg["is_default"]:
+                self.db.set_setting("selected_model_id",mid)
+            self.key.clear(); self.refresh(mid)
             QMessageBox.information(self,"保存成功","模型配置已保存在本机。API Key 保存至系统凭据库。")
         except Exception as e: QMessageBox.warning(self,"无法保存",str(e))
 
@@ -183,7 +252,7 @@ class ModelDialog(QDialog):
         if not item: return
         mid=item.data(Qt.UserRole)
         if QMessageBox.question(self,"确认删除","确定删除该模型配置吗？") != QMessageBox.Yes: return
-        self.db.delete_model_config(mid); self.secret_store.delete_secret(mid); self.refresh()
+        self.db.delete_model_config(mid); self.secret_store.delete_secret(mid); self.db.set_setting('local_model_path_'+mid,''); self.refresh()
 
     def fetch_model_list(self):
         try:

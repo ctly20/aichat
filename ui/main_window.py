@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QFrame, QLabel,
     QPushButton, QListWidget, QListWidgetItem, QTextEdit, QLineEdit,
@@ -14,20 +14,121 @@ from ui.compression_dialog import CompressionDialog
 from core.context_builder import ContextBuilder
 from core.world_manager import WorldStateManager
 from ui.timeline_dialog import TimelineDialog
+from pathlib import Path
+from ai.local_runtime import LocalRuntimeManager
+from ai.local_model_manager import model_directory, scan_gguf_models
+from ui.local_runtime_worker import LocalRuntimeWorker
 
 class MainWindow(QMainWindow):
     def __init__(self, db: Database):
         super().__init__()
         self.db = db
+        self.local_runtime_manager = LocalRuntimeManager()
+        self.local_runtime_worker = None
         self.dark_mode = self.db.get_setting("theme", "dark") != "light"
         self.current_world = self.db.active_world()
         self.setWindowTitle("世界系统")
         self.resize(1280, 820)
         self._build_ui()
         self._apply_theme()
+        self._auto_register_first_local_model()
         self.refresh_worlds()
         self.refresh_model_selector()
         self.load_current_world()
+        self._auto_start_selected_local_model()
+        if self.db.get_setting("local_setup_prompted", "0") != "1" and not self.db.list_model_configs():
+            self.db.set_setting("local_setup_prompted", "1")
+            QTimer.singleShot(700, self._prompt_first_run_model_setup)
+
+    def _prompt_first_run_model_setup(self):
+        answer = QMessageBox.question(
+            self, "首次本地 AI 设置",
+            f"尚未配置 AI 模型。是否现在选择已有 GGUF 模型文件夹并设置本地 AI？\n默认模型目录：{model_directory(self.db)}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes
+        )
+        if answer == QMessageBox.Yes:
+            from ui.model_dialog import ModelDialog
+            ModelDialog(self.db, self, local_only=True).exec()
+            self.refresh_model_selector()
+            self.load_current_world()
+            self._auto_start_selected_local_model()
+
+    def _auto_register_first_local_model(self):
+        """首次运行时若只有本地 GGUF 文件且尚无模型配置，自动建立默认配置。"""
+        if self.db.list_model_configs():
+            return
+        models = scan_gguf_models(model_directory(self.db))
+        if not models:
+            return
+        selected = models[0]
+        if len(models) > 1:
+            names = [f"{m['name']}（{m['size_text']}）" for m in models]
+            choice, ok = QInputDialog.getItem(
+                self, "选择默认本地模型", "检测到多个 GGUF 模型，请选择启动时默认使用的模型：",
+                names, 0, False
+            )
+            if not ok:
+                return
+            selected = models[names.index(choice)]
+        config = {
+            "display_name": selected["name"], "provider": "local_llama_cpp",
+            "base_url": "http://127.0.0.1:9931/v1", "model_id": selected["name"],
+            "enabled": True, "is_default": True, "temperature": 0.8,
+            "max_output_tokens": 2048, "context_window": 8192, "system_prompt": ""
+        }
+        model_id = self.db.save_model_config(config)
+        self.db.set_setting("local_model_path_" + model_id, selected["path"])
+
+    def _auto_start_selected_local_model(self):
+        model_id = self.model_selector.currentData()
+        if model_id:
+            self._start_runtime_for_config(model_id)
+
+    def _start_runtime_for_config(self, model_id):
+        if self.local_runtime_worker and self.local_runtime_worker.isRunning():
+            return
+        config = self.db.get_model_config(model_id)
+        if not config:
+            return
+        if config.get("provider") != "local_llama_cpp":
+            if self.local_runtime_manager.process is not None:
+                self.local_runtime_manager.stop_server()
+            return
+        model_path = self.db.get_setting("local_model_path_" + model_id, "") or ""
+        if not model_path and str(config.get("model_id", "")).lower().endswith(".gguf"):
+            model_path = config["model_id"]
+        if not model_path or not Path(model_path).is_file():
+            if self.local_runtime_manager.process is not None:
+                self.local_runtime_manager.stop_server()
+            return
+        self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
+        self.send_btn.setEnabled(False)
+        self.model_selector.setEnabled(False)
+        self.settings_btn.setEnabled(False)
+        self.local_runtime_worker = LocalRuntimeWorker(
+            self.local_runtime_manager, model_path, config["model_id"],
+            config.get("context_window", 8192), 9931
+        )
+        self.local_runtime_worker.ready.connect(lambda url, mode: self._on_local_runtime_ready(model_id, url, mode))
+        self.local_runtime_worker.failed.connect(self._on_local_runtime_failed)
+        self.local_runtime_worker.start()
+
+    def _on_local_runtime_ready(self, model_id, url, mode):
+        config = self.db.get_model_config(model_id)
+        if config:
+            config["base_url"] = url + "/v1"
+            self.db.save_model_config(config)
+        self.send_btn.setEnabled(True)
+        self.model_selector.setEnabled(True)
+        self.settings_btn.setEnabled(True)
+        self.chat_hint.setText(f"本地 AI 已就绪 · {mode} · {url}")
+
+    def _on_local_runtime_failed(self, error):
+        self.send_btn.setEnabled(True)
+        self.model_selector.setEnabled(True)
+        self.settings_btn.setEnabled(True)
+        self.chat_hint.setText("本地 AI 启动失败；可在设置中检查模型文件或切换外部服务。")
+        QMessageBox.warning(self, "本地 AI 启动失败", error)
 
     def _build_ui(self):
         central = QWidget()
@@ -170,7 +271,7 @@ class MainWindow(QMainWindow):
         if self.model_selector.currentData():
             self.chat_hint.setText(f"系统已就绪 · 当前模型：{self.model_selector.currentText()}")
         else:
-            self.chat_hint.setText("系统已就绪。请先在设置中配置 OpenAI 兼容模型。")
+            self.chat_hint.setText(f"尚未配置 AI 模型。可将 GGUF 文件放入 {model_directory(self.db)}，或在设置中选择模型文件夹；也可连接其他本地服务或云端 API。")
         self.refresh_worlds()
 
     def on_world_clicked(self, item):
@@ -333,12 +434,15 @@ class MainWindow(QMainWindow):
         if model_id:
             self.db.set_setting("selected_model_id",model_id)
             self.update_usage_label()
+            self._start_runtime_for_config(model_id)
 
     def closeEvent(self,event):
         worker=getattr(self,"worker",None)
-        if worker is not None and worker.isRunning():
-            QMessageBox.information(self,"任务进行中","当前 AI 请求尚未完成，请等待任务结束后再关闭窗口。")
+        runtime_worker=getattr(self,"local_runtime_worker",None)
+        if (worker is not None and worker.isRunning()) or (runtime_worker is not None and runtime_worker.isRunning()):
+            QMessageBox.information(self,"任务进行中","AI 请求或本地模型启动尚未完成，请等待任务结束后再关闭窗口。")
             event.ignore(); return
+        self.local_runtime_manager.stop_server()
         event.accept()
 
     def show_settings_placeholder(self):
@@ -346,3 +450,4 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.refresh_model_selector()
         self.load_current_world()
+        self._auto_start_selected_local_model()

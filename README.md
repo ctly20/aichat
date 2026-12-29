@@ -17,6 +17,8 @@
 - API Key、Base URL、模型 ID、显示名称、温度、最大输出长度、上下文窗口、模型专属系统提示词。
 - 多模型启用/禁用、默认模型、聊天界面快速切换。
 - JSON 模型配置导入。
+- 本地服务预设覆盖 llama.cpp、Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI、vLLM、SGLang、llama-box，以及自定义 OpenAI 兼容服务。
+- 本地 GGUF 模型文件库：首次使用自动创建 `%LOCALAPPDATA%\\WorldSystem\\models`，也可在设置中自行选择模型文件夹；支持递归扫描 `.gguf` 文件、显示文件大小并将选中文件信息载入模型配置。
 - API Key 使用系统凭据库 keyring 保存，不写入 SQLite 明文。
 - 连接测试与聊天请求在后台线程运行。
 
@@ -56,6 +58,14 @@
 ### 备份
 - SQLite 全库备份与恢复。
 - 单世界 JSON 导出与导入；导入会创建新世界，不覆盖现有世界。
+
+## 本地模型自动运行
+- 首次启动时自动创建 `%LOCALAPPDATA%\\WorldSystem\\models`；也可以在「设置 → 本地 AI 管理」选择已有模型目录。
+- 首次启动且尚未配置模型时，软件会提示玩家选择已有模型文件夹；若默认目录内只有一个 GGUF 文件则自动将其设为默认模型，有多个模型时让玩家选择。
+- 选择 GGUF 并保存后，软件启动时会自动准备官方 llama.cpp Windows 运行组件、启动本地推理服务，并连接到本机 API；关闭软件时会停止由软件自己启动的服务。
+- NVIDIA 电脑会同时下载 CUDA 12.4 服务端和配套 CUDA DLL，优先尝试 CUDA；若 CUDA 不兼容则尝试 Vulkan，最后回退 CPU。支持 Vulkan 的 AMD 或较旧 NVIDIA 显卡也会尝试 Vulkan；没有可用 GPU 后端时使用 CPU。
+- 推理运行包在首次使用时从 llama.cpp 官方 GitHub Releases 下载，模型文件不会捆绑进 EXE，也不会自动下载大型模型。玩家需先将 GGUF 放入模型目录，或选择已有模型文件夹。
+- llama.cpp 以外的 Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI、vLLM、SGLang、llama-box 等服务仍可按预设连接已有实例；这些服务本身不会被软件自动安装。
 
 ## 尚需继续完善与验证
 - 当前自动状态提取依赖所选模型按 JSON 指令返回；不同模型的结构化遵循能力可能不同。
