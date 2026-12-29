@@ -6,10 +6,12 @@ from characters.character_manager import CharacterManager
 class CharacterEditor(QDialog):
     def __init__(self, db, world_id, character, parent=None):
         super().__init__(parent); self.db=db; self.world_id=world_id; self.character=character
-        self.setWindowTitle("角色档案 · "+character["canonical_name"]); self.resize(620,650)
+        self.setWindowTitle("角色档案 · "+character["canonical_name"]); self.resize(700,760)
         root=QVBoxLayout(self); form=QFormLayout()
         core=character["core"]; dyn=character["dynamic"]
         self.name=QLineEdit(core.get("name",character["canonical_name"]))
+        self.description=QTextEdit(str(core.get("description",""))) 
+        self.description.setPlaceholderText("填写人物简介：外貌、背景、经历、核心动机等；此内容会作为手动核心设定保存。")
         self.group=QLineEdit(core.get("group","未分组"))
         self.age=QLineEdit(str(core.get("age","未知")))
         self.talents=QTextEdit("、".join(core.get("talents",[])) if isinstance(core.get("talents",[]),list) else str(core.get("talents","")))
@@ -47,7 +49,7 @@ class CharacterEditor(QDialog):
             except Exception: pass
         self.timeline.setPlainText("\n".join(timeline) or "暂无关联事件")
         self.allow_auto=QCheckBox("解除动态字段手动锁定，允许 AI 后续自动更新")
-        for label,widget in [("姓名",self.name),("分组",self.group),("年龄",self.age),("天赋",self.talents),("性格",self.personality),("身份",self.identity),("关系",self.relationships),("其他设定",self.other),("好感度（-100～100）",self.affection),("对主角的看法",self.opinion),("关系进度",self.progress),("当前人设档位",self.stage),("当前位置",self.location),("当前状态",self.state),("伤势",self.injuries),("物品",self.inventory),("手动补充经历",self.experiences),("事件经历时间线（关联世界事件）",self.timeline)]: form.addRow(label,widget)
+        for label,widget in [("姓名",self.name),("人物简介",self.description),("分组",self.group),("年龄",self.age),("天赋",self.talents),("性格",self.personality),("身份",self.identity),("关系",self.relationships),("其他设定",self.other),("好感度（-100～100）",self.affection),("对主角的看法",self.opinion),("关系进度",self.progress),("当前人设档位",self.stage),("当前位置",self.location),("当前状态",self.state),("伤势",self.injuries),("物品",self.inventory),("手动补充经历",self.experiences),("事件经历时间线（关联世界事件）",self.timeline)]: form.addRow(label,widget)
         form.addRow("动态更新策略",self.allow_auto)
         root.addWidget(QLabel("核心设定与世界动态分开保存；本次修改只作用于当前世界。")); root.addLayout(form)
         buttons=QHBoxLayout(); buttons.addStretch(1); cancel=QPushButton("取消"); save=QPushButton("保存当前世界")
@@ -56,7 +58,7 @@ class CharacterEditor(QDialog):
         buttons.addWidget(cancel); buttons.addWidget(save); buttons.addWidget(sync); root.addLayout(buttons)
 
     def save(self, sync_global=False):
-        core={"name":self.name.text().strip(),"group":self.group.text().strip() or "未分组","age":self.age.text().strip(),
+        core={"name":self.name.text().strip(),"description":self.description.toPlainText().strip(),"group":self.group.text().strip() or "未分组","age":self.age.text().strip(),
               "talents":[x.strip() for x in self.talents.toPlainText().replace("，","、").split("、") if x.strip()],
               "personality":[x.strip() for x in self.personality.toPlainText().replace("，","、").split("、") if x.strip()],
               "identity":self.identity.toPlainText().strip(),"relationships":self.relationships.toPlainText().strip(),
