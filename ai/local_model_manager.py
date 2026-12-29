@@ -28,6 +28,11 @@ def scan_gguf_models(directory: str | Path) -> list[dict]:
         return []
     models = []
     for path in root.rglob("*"):
+        stem_lower = path.stem.lower()
+        if stem_lower.startswith("mmproj"):
+            continue
+        if "-of-" in stem_lower and not stem_lower.split("-of-")[0].endswith("00001"):
+            continue
         if path.is_file() and path.suffix.lower() == ".gguf":
             try:
                 stat = path.stat()
