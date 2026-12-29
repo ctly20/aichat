@@ -160,7 +160,7 @@ class CharacterManager:
 
     def update_npc_profile(self, world_id, character_id, fields, source="manual"):
         allowed={"goals","motivations","secrets","knowledge","behavior_rules","current_intention",
-                 "autonomy_enabled","schedule","faction","trust_level"}
+                 "autonomy_enabled","schedule","faction","trust_level","current_location","current_state"}
         with self.db.connect() as c:
             row=c.execute("SELECT core_json,dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
                           (world_id,character_id)).fetchone()
