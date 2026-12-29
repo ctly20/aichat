@@ -13,21 +13,29 @@ from ui.settings_dialog import SettingsDialog
 from ui.compression_dialog import CompressionDialog
 from core.context_builder import ContextBuilder
 from core.world_manager import WorldStateManager
-from ui.timeline_dialog import TimelineDialog\nfrom pathlib import Path\nfrom ai.local_runtime import LocalRuntimeManager\nfrom ai.local_model_manager import model_directory, scan_gguf_models\nfrom ui.local_runtime_worker import LocalRuntimeWorker
+from ui.timeline_dialog import TimelineDialog
+from pathlib import Path
+from ai.local_runtime import LocalRuntimeManager
+from ai.local_model_manager import model_directory, scan_gguf_models
+from ui.local_runtime_worker import LocalRuntimeWorker
 
 class MainWindow(QMainWindow):
     def __init__(self, db: Database):
         super().__init__()
         self.db = db
+        self.local_runtime_manager = LocalRuntimeManager()
+        self.local_runtime_worker = None
         self.dark_mode = self.db.get_setting("theme", "dark") != "light"
         self.current_world = self.db.active_world()
         self.setWindowTitle("世界系统")
         self.resize(1280, 820)
         self._build_ui()
         self._apply_theme()
+        self._auto_register_first_local_model()
         self.refresh_worlds()
         self.refresh_model_selector()
         self.load_current_world()
+        self._auto_start_selected_local_model()
 
     def _auto_register_first_local_model(self):
         """首次运行时若只有本地 GGUF 文件且尚无模型配置，自动建立默认配置。"""
@@ -405,6 +413,7 @@ class MainWindow(QMainWindow):
         if worker is not None and worker.isRunning():
             QMessageBox.information(self,"任务进行中","当前 AI 请求尚未完成，请等待任务结束后再关闭窗口。")
             event.ignore(); return
+        self.local_runtime_manager.stop_server()
         event.accept()
 
     def show_settings_placeholder(self):
