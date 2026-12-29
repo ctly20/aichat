@@ -27,18 +27,23 @@ def _request(url, timeout=30):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def _windows_asset(releases, prefer_gpu):
+def _windows_asset(releases, backend):
     for release in releases:
         assets = release.get("assets", [])
-        if prefer_gpu:
+        if backend == "cuda":
             main = next((a for a in assets if "bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()), None)
             cudart = next((a for a in assets if "cudart-llama-bin-win-cuda-12.4-x64.zip" in a.get("name", "").lower()), None)
             if main and cudart:
                 return release.get("tag_name", "latest"), [main, cudart]
-        cpu = next((a for a in assets if "bin-win-cpu-x64.zip" in a.get("name", "").lower()), None)
-        if cpu:
-            return release.get("tag_name", "latest"), [cpu]
-    raise RuntimeErrorDetail("未能从 llama.cpp 官方发布页找到完整的 Windows x64 运行包。")
+        if backend == "vulkan":
+            vulkan = next((a for a in assets if "bin-win-vulkan-x64.zip" in a.get("name", "").lower()), None)
+            if vulkan:
+                return release.get("tag_name", "latest"), [vulkan]
+        if backend == "cpu":
+            cpu = next((a for a in assets if "bin-win-cpu-x64.zip" in a.get("name", "").lower()), None)
+            if cpu:
+                return release.get("tag_name", "latest"), [cpu]
+    raise RuntimeErrorDetail(f"未能从 llama.cpp 官方发布页找到 Windows x64 的 {backend} 运行包。")
 
 
 class LocalRuntimeManager:
@@ -50,17 +55,20 @@ class LocalRuntimeManager:
         self.server_url = "http://127.0.0.1:9931"
 
     def _runtime_dir(self, tag, asset_name):
-        flavor = "cuda" if "cuda" in asset_name.lower() else "cpu"
+        name = asset_name.lower()
+        flavor = "cuda" if "cuda" in name else "vulkan" if "vulkan" in name else "cpu"
         return self.root / f"{tag}-{flavor}"
 
     def _find_server(self, folder):
         matches = list(Path(folder).rglob("llama-server.exe"))
         return matches[0] if matches else None
 
-    def _find_installed_runtime(self, prefer_gpu=True):
+    def _find_installed_runtime(self, backend="cpu"):
         if not self.root.exists():
             return None
-        flavors = ("cuda", "cpu") if prefer_gpu else ("cpu",)
+        flavors = {"cuda": ("cuda", "vulkan", "cpu"),
+                   "vulkan": ("vulkan", "cpu"),
+                   "cpu": ("cpu",)}.get(backend, ("cpu",))
         for flavor in flavors:
             folders = sorted(
                 (p for p in self.root.iterdir() if p.is_dir() and p.name.endswith("-" + flavor)),
@@ -71,11 +79,11 @@ class LocalRuntimeManager:
                     continue
                 server = self._find_server(folder)
                 if server:
-                    return server, flavor == "cuda"
+                    return server, flavor
         return None
 
-    def _download_runtime(self, prefer_gpu=True):
-        installed = self._find_installed_runtime(prefer_gpu)
+    def _download_runtime(self, backend="cpu"):
+        installed = self._find_installed_runtime(backend)
         if installed:
             return installed
         try:
@@ -84,7 +92,7 @@ class LocalRuntimeManager:
         except Exception as exc:
             raise RuntimeErrorDetail(f"无法读取 llama.cpp 官方版本信息：{exc}") from exc
 
-        tag, assets = _windows_asset(releases, prefer_gpu)
+        tag, assets = _windows_asset(releases, backend)
         asset = assets[0]
         target = self._runtime_dir(tag, asset["name"])
         self.root.mkdir(parents=True, exist_ok=True)
@@ -119,7 +127,7 @@ class LocalRuntimeManager:
             for archive in archives:
                 archive.unlink(missing_ok=True)
             server = self._find_server(target)
-            return server, "cuda" in asset["name"].lower()
+            return server, backend
         except Exception as exc:
             for archive in archives:
                 archive.unlink(missing_ok=True)
@@ -141,6 +149,11 @@ class LocalRuntimeManager:
                 return response.status == 200
         except Exception:
             return False
+
+    @staticmethod
+    def _has_vulkan():
+        windows = Path(os.environ.get("WINDIR", "C:/Windows"))
+        return (windows / "System32" / "vulkan-1.dll").is_file() or bool(shutil.which("vulkan-1.dll"))
 
     @staticmethod
     def _has_nvidia():
@@ -171,10 +184,12 @@ class LocalRuntimeManager:
             port = available
             base = f"http://127.0.0.1:{int(port)}"
 
-        server, gpu_build = self._download_runtime(prefer_gpu=self._has_nvidia())
-        attempts = [(server, gpu_build)]
+        backend = "cuda" if self._has_nvidia() else "vulkan" if self._has_vulkan() else "cpu"
+        server, backend = self._download_runtime(backend)
+        attempts = [(server, backend)]
         last_error = None
-        for executable, use_gpu in attempts:
+        for executable, active_backend in attempts:
+            use_gpu = active_backend in ("cuda", "vulkan")
             log_path = self.root / "llama-server.log"
             command = [
                 str(executable), "--model", str(model), "--alias", str(model_alias),
@@ -197,7 +212,7 @@ class LocalRuntimeManager:
                         self.log_handle = log
                         self.server_url = base
                         self.current_model_path = str(model)
-                        return base, "GPU 加速" if use_gpu else "CPU 模式"
+                        return base, ("NVIDIA CUDA 加速" if active_backend == "cuda" else "Vulkan GPU 加速" if active_backend == "vulkan" else "CPU 模式")
                     time.sleep(0.5)
                 else:
                     last_error = f"llama-server 启动超时，日志：{log_path}"
@@ -210,12 +225,14 @@ class LocalRuntimeManager:
                 log.close()
             except Exception as exc:
                 last_error = str(exc)
-            if use_gpu and len(attempts) == 1:
-                try:
-                    cpu_server, _ = self._download_runtime(prefer_gpu=False)
-                    attempts.append((cpu_server, False))
-                except Exception as exc:
-                    last_error = f"{last_error}；CPU 回退运行包准备失败：{exc}"
+            if use_gpu:
+                next_backend = "vulkan" if active_backend == "cuda" and self._has_vulkan() else "cpu"
+                if next_backend not in [kind for _, kind in attempts]:
+                    try:
+                        fallback_server, _ = self._download_runtime(next_backend)
+                        attempts.append((fallback_server, next_backend))
+                    except Exception as exc:
+                        last_error = f"{last_error}；{next_backend} 回退运行包准备失败：{exc}"
         raise RuntimeErrorDetail(last_error or "llama-server 启动失败。")
 
     def stop_server(self):
