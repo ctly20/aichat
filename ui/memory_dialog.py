@@ -83,7 +83,7 @@ class MemoryDialog(QDialog):
 
     def show_detail(self, item, previous=None):
         memory = item.data(Qt.UserRole) if item else None
-        self.detail.setPlainText((memory["content"] + "\\n\\n标签：" + "、".join(memory["tags"])) if memory else "")
+        self.detail.setPlainText((memory["content"] + "\n\n标签：" + "、".join(memory["tags"])) if memory else "")
 
     def add_memory(self):
         dialog = MemoryEditDialog(parent=self)
