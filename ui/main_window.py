@@ -243,7 +243,7 @@ class MainWindow(QMainWindow):
         if self.model_selector.currentData():
             self.chat_hint.setText(f"系统已就绪 · 当前模型：{self.model_selector.currentText()}")
         else:
-            self.chat_hint.setText("系统已就绪。请先在设置中配置 OpenAI 兼容模型。")
+            self.chat_hint.setText(f"尚未配置 AI 模型。可将 GGUF 文件放入 {model_directory(self.db)}，或在设置中选择模型文件夹；也可连接其他本地服务或云端 API。")
         self.refresh_worlds()
 
     def on_world_clicked(self, item):
