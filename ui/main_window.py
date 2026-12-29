@@ -125,9 +125,11 @@ class MainWindow(QMainWindow):
         self.send_btn.setEnabled(False)
         self.model_selector.setEnabled(False)
         self.settings_btn.setEnabled(False)
+        runtime_mode = self.db.get_setting("llama_runtime_mode_" + model_id, "managed") or "managed"
+        executable_path = self.db.get_setting("llama_runtime_executable_" + model_id, "") or ""
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
-            config.get("context_window", 8192), 9931
+            config.get("context_window", 8192), 9931, runtime_mode, executable_path
         )
         self.local_runtime_worker.ready.connect(lambda url, mode: self._on_local_runtime_ready(model_id, url, mode))
         self.local_runtime_worker.failed.connect(self._on_local_runtime_failed)
