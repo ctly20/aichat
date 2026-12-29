@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
         self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
         self.send_btn.setEnabled(False)
         self.model_selector.setEnabled(False)
+        self.settings_btn.setEnabled(False)
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
             config.get("context_window", 8192), 9931
@@ -119,11 +120,13 @@ class MainWindow(QMainWindow):
             self.db.save_model_config(config)
         self.send_btn.setEnabled(True)
         self.model_selector.setEnabled(True)
+        self.settings_btn.setEnabled(True)
         self.chat_hint.setText(f"本地 AI 已就绪 · {mode} · {url}")
 
     def _on_local_runtime_failed(self, error):
         self.send_btn.setEnabled(True)
         self.model_selector.setEnabled(True)
+        self.settings_btn.setEnabled(True)
         self.chat_hint.setText("本地 AI 启动失败；可在设置中检查模型文件或切换外部服务。")
         QMessageBox.warning(self, "本地 AI 启动失败", error)
 
