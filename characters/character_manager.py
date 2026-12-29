@@ -118,10 +118,12 @@ class CharacterManager:
                 WHERE world_id=? AND character_id IN (?,?)""",
                 (world_id,from_character_id,to_character_id)).fetchone()["n"]
             if valid!=2: raise ValueError("关系双方必须都属于当前世界")
-            row=c.execute("""SELECT relationship_id FROM character_relationships
+            row=c.execute("""SELECT relationship_id,source FROM character_relationships
                 WHERE world_id=? AND from_character_id=? AND to_character_id=? AND relation_type=?""",
                 (world_id,from_character_id,to_character_id,relation_type)).fetchone()
             if row:
+                if row["source"]=="manual" and source!="manual":
+                    return row["relationship_id"]
                 c.execute("""UPDATE character_relationships SET description=?,strength=?,status=?,source=?,updated_at=?
                     WHERE relationship_id=?""",(str(description).strip(),strength,str(status),str(source),now,row["relationship_id"]))
                 return row["relationship_id"]
