@@ -43,6 +43,7 @@ class LocalRuntimeManager:
         self.root = Path(root) if root else RUNTIME_ROOT
         self.process = None
         self.log_handle = None
+        self.current_model_path = None
         self.server_url = "http://127.0.0.1:9931"
 
     def _runtime_dir(self, tag, asset_name):
