@@ -65,6 +65,7 @@
 - 选择 GGUF 并保存后，软件启动时会自动准备官方 llama.cpp Windows 运行组件、启动本地推理服务，并连接到本机 API；关闭软件时会停止由软件自己启动的服务。
 - NVIDIA 电脑会同时下载 CUDA 12.4 服务端和配套 CUDA DLL，优先尝试 CUDA；若 CUDA 不兼容则尝试 Vulkan，最后回退 CPU。支持 Vulkan 的 AMD 或较旧 NVIDIA 显卡也会尝试 Vulkan；没有可用 GPU 后端时使用 CPU。
 - 推理运行包在首次使用时从 llama.cpp 官方 GitHub Releases 下载，模型文件不会捆绑进 EXE，也不会自动下载大型模型。玩家需先将 GGUF 放入模型目录，或选择已有模型文件夹。
+- 本地 llama.cpp 启动时自动读取系统内存与 NVIDIA 可用显存；根据 GGUF 文件大小、显存余量和内存为上下文窗口选择保守值。显存不足时避免强制全量 GPU 卸载，改用 CPU，减少启动时显存溢出；实际运行模式和自动调整原因会显示在状态栏。聊天上下文预算同步使用本次运行的有效窗口，不会覆盖玩家保存的模型配置。
 - llama.cpp 以外的 Ollama、LM Studio、LocalAI、Jan、GPT4All、KoboldCpp、Text Generation WebUI、vLLM、SGLang、llama-box 等服务仍可按预设连接已有实例；这些服务本身不会被软件自动安装。
 
 ## 尚需继续完善与验证
