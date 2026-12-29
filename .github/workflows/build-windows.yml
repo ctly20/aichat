@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Validate Windows source
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  validate:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -35,10 +35,12 @@ jobs:
       - name: Run automated tests
         run: python -m unittest discover -s tests -v
 
-      - name: Build Windows application
+      - name: Build Windows application (final release only)
+        if: github.event_name == 'workflow_dispatch'
         run: python -m PyInstaller --noconfirm --clean WorldSystem.spec
 
-      - name: Verify executable
+      - name: Verify executable (final release only)
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: |
           $exe = 'dist/WorldSystem/WorldSystem.exe'
@@ -47,11 +49,13 @@ jobs:
           }
           Get-Item $exe | Format-List FullName, Length
 
-      - name: Package application folder
+      - name: Package application folder (final release only)
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: Compress-Archive -Path dist/WorldSystem -DestinationPath WorldSystem-Windows-x64.zip -Force
 
-      - name: Upload EXE artifact
+      - name: Upload EXE artifact (final release only)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: WorldSystem-Windows-x64
