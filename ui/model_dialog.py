@@ -38,6 +38,19 @@ PRESETS = {
     "llama-box": ("http://127.0.0.1:8080/v1", "local_llama_box"),
 }
 
+
+def validate_local_model_selection(model_id, selected_model_path, runtime_mode):
+    """Return a safe GGUF path, clearing stale paths for external/no-file configs."""
+    if runtime_mode == "external" or not selected_model_path:
+        return ""
+    path = Path(selected_model_path).expanduser()
+    if not path.is_file() or path.suffix.casefold() != ".gguf":
+        raise ValueError("所选 GGUF 文件已不存在或格式无效，请重新选择模型文件。")
+    expected = Path(str(model_id or "")).stem.casefold()
+    if expected and path.stem.casefold() != expected:
+        raise ValueError("模型 ID 与所选 GGUF 文件名不一致，请重新选择文件或恢复对应模型 ID。")
+    return str(path.resolve())
+
 class TestWorker(QThread):
     finished_text = Signal(str)
     failed = Signal(str)
@@ -269,18 +282,20 @@ class ModelDialog(QDialog):
 
     def save(self):
         try:
-            cfg=self._values(); mid=self.db.save_model_config(cfg)
+            cfg=self._values()
+            runtime_mode = self.runtime_mode.currentData()
+            saved_model_path = ""
+            if self.provider.currentData() == "local_llama_cpp":
+                saved_model_path = validate_local_model_selection(
+                    cfg["model_id"], self.selected_model_path, runtime_mode
+                )
+            mid=self.db.save_model_config(cfg)
             if self.key.text().strip(): self.secret_store.set_secret(mid,self.key.text().strip())
             self.current_id=mid
             if self.provider.currentData()=='local_llama_cpp':
-                self.db.set_setting("llama_runtime_mode_"+mid,self.runtime_mode.currentData())
+                self.db.set_setting("llama_runtime_mode_"+mid,runtime_mode)
                 self.db.set_setting("llama_runtime_executable_"+mid,self.runtime_executable.text().strip())
-                if self.selected_model_path:
-                    self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
-            elif self.provider.currentData()=='local_llama_cpp':
-                self.db.set_setting('local_model_path_'+mid,'')
-            else:
-                self.db.set_setting('local_model_path_'+mid,'')
+            self.db.set_setting('local_model_path_'+mid,saved_model_path)
             if cfg["is_default"]:
                 self.db.set_setting("selected_model_id",mid)
             self.key.clear(); self.refresh(mid); self.on_runtime_mode_changed(self.runtime_mode.currentIndex())
