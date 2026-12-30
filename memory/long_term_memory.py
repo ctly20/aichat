@@ -260,7 +260,7 @@ class LongTermMemory:
             )
         return memory_id
 
-    def extract_from_turn(self, api_client, model_config, world_id, dialogue):
+    def extract_from_turn(self, api_client, model_config, world_id, dialogue, source_event_ids=None):
         payload = json.dumps(
             {"world_id": world_id, "current_turn_dialogue": dialogue},
             ensure_ascii=False,
@@ -294,6 +294,7 @@ class LongTermMemory:
                 self.add(
                     world_id, title, body, item.get("category", "event"),
                     importance, item.get("pinned", False), item.get("tags", []),
+                    source_event_ids=source_event_ids or [],
                 )
             )
         return saved
