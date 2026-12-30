@@ -19,6 +19,39 @@ def _brief_list(value, limit=3, max_chars=160):
     return result
 
 
+def _brief_claims(values, limit=2, max_chars=110):
+    if not isinstance(values, (list, tuple)):
+        return []
+    labels = {
+        "direct_observation": "亲眼所见",
+        "player_told": "玩家告知",
+        "npc_told": "他人告知",
+        "rumor": "传闻",
+        "inference": "推测",
+        "manual": "手动记录",
+    }
+    result = []
+    for item in values:
+        if isinstance(item, dict):
+            content = str(item.get("content", "")).strip()
+            if not content:
+                continue
+            source = labels.get(item.get("source"), "来源未知")
+            try:
+                confidence = max(0, min(100, round(float(item.get("confidence", 0.0)) * 100)))
+            except (TypeError, ValueError):
+                confidence = 0
+            status = "（已更正）" if item.get("status") == "corrected" else (
+                "（未证实）" if item.get("status") == "unverified" else ""
+            )
+            result.append(f"{content[:max_chars]}（{source}，可信度{confidence}%）{status}")
+        elif str(item).strip():
+            result.append(str(item).strip()[:max_chars])
+        if len(result) >= limit:
+            break
+    return result
+
+
 class NPCDirector:
     """Builds compact scene-only NPC information; it never creates off-screen actions."""
 
@@ -81,14 +114,8 @@ class NPCDirector:
                     "target": record["target_name"],
                     "awareness": record["awareness"],
                     "impression": str(record["impression"] or "")[:120],
-                    "known_facts": _brief_list(
-                        [claim.get("content", "") if isinstance(claim, dict) else claim
-                         for claim in record["known_facts"]], 2, 100
-                    ),
-                    "beliefs": _brief_list(
-                        [claim.get("content", "") if isinstance(claim, dict) else claim
-                         for claim in record["beliefs"]], 1, 100
-                    ),
+                    "known_facts": _brief_claims(record["known_facts"], 2, 100),
+                    "beliefs": _brief_claims(record["beliefs"], 1, 100),
                 })
             cognition.append({
                 "observer": item["canonical_name"],
