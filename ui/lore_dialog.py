@@ -66,10 +66,16 @@ class LoreDialog(QDialog):
             return
         self.assist_button.setEnabled(False)
         self.assist_button.setText("正在创作…")
-        self.worker=LoreDraftWorker(client,model,topic,self.rule.currentData())
-        self.worker.done.connect(self.on_assist_done)
-        self.worker.failed.connect(self.on_assist_failed)
-        self.worker.start()
+        worker = LoreDraftWorker(client, model, topic, self.rule.currentData())
+        worker.done.connect(self.on_assist_done)
+        worker.failed.connect(self.on_assist_failed)
+        self.worker = worker
+        try:
+            worker.start()
+        except Exception as exc:
+            self.worker = None
+            self._finish_assist()
+            QMessageBox.warning(self, "创作失败", f"无法启动 AI 创作任务：{exc}")
 
     def _finish_assist(self):
         self.assist_button.setEnabled(True)
