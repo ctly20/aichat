@@ -235,7 +235,7 @@ class DatabaseIsolationTests(unittest.TestCase):
                 (imported,"异常类型规则"),
             ).fetchone()
         self.assertEqual(row["rule_type"],"soft")
-        packet=ContextBuilder(self.db).build(imported,8192,1024)
+        packet=ContextBuilder(self.db).build(imported,8192,1024,memory_query="异常类型规则")
         self.assertIn("异常类型规则",packet["sections"]["soft_lore"])
 
     def test_world_export_import(self):
