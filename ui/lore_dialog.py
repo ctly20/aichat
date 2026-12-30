@@ -66,11 +66,12 @@ class LoreDialog(QDialog):
             return
         self.assist_button.setEnabled(False)
         self.assist_button.setText("正在创作…")
-        worker = LoreDraftWorker(client, model, topic, self.rule.currentData())
-        worker.done.connect(self.on_assist_done)
-        worker.failed.connect(self.on_assist_failed)
-        self.worker = worker
         try:
+            worker = LoreDraftWorker(client, model, topic, self.rule.currentData())
+            worker.done.connect(self.on_assist_done)
+            worker.failed.connect(self.on_assist_failed)
+            worker.finished.connect(self._finish_assist)
+            self.worker = worker
             worker.start()
         except Exception as exc:
             self.worker = None
@@ -78,16 +79,15 @@ class LoreDialog(QDialog):
             QMessageBox.warning(self, "创作失败", f"无法启动 AI 创作任务：{exc}")
 
     def _finish_assist(self):
+        self.worker = None
         self.assist_button.setEnabled(True)
         self.assist_button.setText("AI 辅助创作")
 
     def on_assist_done(self, result):
         self.content.setPlainText(result)
-        self._finish_assist()
 
     def on_assist_failed(self, error):
-        self._finish_assist()
-        QMessageBox.warning(self,"创作失败",error)
+        QMessageBox.warning(self, "创作失败", error)
     def import_file(self):
         path,_=QFileDialog.getOpenFileName(self,"导入世界观","","文本文件 (*.txt *.md)")
         if path:
