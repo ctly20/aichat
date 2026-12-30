@@ -260,9 +260,14 @@ class WorldAnalyzer:
                     scene_participants_by_location.setdefault(location_key, set()).update(participants)
             event_hooks=payload.get('unresolved_hooks',[]) or []
             if not isinstance(event_hooks,list): event_hooks=[]
+            event_hooks = [
+                hook.strip()[:500] for hook in event_hooks
+                if isinstance(hook, str) and hook.strip()
+            ]
+            payload["unresolved_hooks"] = event_hooks
             for hook in event_hooks:
-                if isinstance(hook, str) and hook.strip() and hook not in state['unresolved_hooks']:
-                    state['unresolved_hooks'].append(hook.strip()[:500])
+                if hook not in state['unresolved_hooks']:
+                    state['unresolved_hooks'].append(hook)
             if isinstance(payload.get('summary'),str) and payload.get('summary').strip():
                 persisted_event_ids.append(states.create_event(world_id,payload))
         # Persist a compact, authoritative list of people in the current scene.
