@@ -90,8 +90,12 @@ class MemoryManager:
         summary_id="sum_"+uuid.uuid4().hex[:12]
         source_ids=[]
         for row in old_rows:
-            try: source_ids.extend(json.loads(row["source_event_ids"] or "[]"))
-            except Exception: pass
+            try:
+                values = json.loads(row["source_event_ids"] or "[]")
+            except (TypeError, ValueError):
+                values = []
+            if isinstance(values, list):
+                source_ids.extend(value for value in values if isinstance(value, str) and value)
         source_ids=list(dict.fromkeys(source_ids))
         rollback={"restore_summaries":old_rows,"delete_summary_id":summary_id}
         snapshot_id="snap_"+uuid.uuid4().hex[:12]
