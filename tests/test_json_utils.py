@@ -13,6 +13,10 @@ class JsonUtilsTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "非标准 JSON 数值"):
                     parse_json_object(raw)
 
+    def test_rejects_overflowing_json_float_values(self):
+        with self.assertRaisesRegex(ValueError, "超出范围"):
+            parse_json_object('{"value": 1e999}')
+
     def test_rejects_non_object_json(self):
         with self.assertRaisesRegex(ValueError, "顶层必须是对象"):
             parse_json_object('[1, 2, 3]')
