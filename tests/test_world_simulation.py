@@ -167,6 +167,23 @@ class WorldSimulationTests(unittest.TestCase):
             ).fetchone()
         self.assertFalse(json.loads(row["event_json"]).get("resolved", False))
 
+    def test_world_simulation_ignores_out_of_range_npc_schedule_times(self):
+        from characters.character_manager import CharacterManager
+        manager = CharacterManager(self.db)
+        character_id = manager.create(
+            self.world_id, "女仆", {"name": "女仆"},
+            {"current_location": "大厅", "schedule": [
+                {"time": "-1:00", "location": "错误地点", "activity": "错误活动"},
+                {"time": "99:99", "location": "另一个错误地点"},
+            ]},
+        )
+        self.sim._apply_schedules(self.world_id, {"minute_of_day": 600})
+        character = next(
+            item for item in manager.list_world(self.world_id)
+            if item["character_id"] == character_id
+        )
+        self.assertEqual(character["dynamic"]["current_location"], "大厅")
+
     def test_world_isolation(self):
         other = self.db.create_world("另一个世界", activate=False)
         self.sim.advance(self.world_id, 60)
