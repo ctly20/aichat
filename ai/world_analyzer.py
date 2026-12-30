@@ -154,9 +154,20 @@ class WorldAnalyzer:
         by_name={x['canonical_name'].casefold():x for x in existing}
         for item in data.get('characters',[]):
             if not isinstance(item,dict): continue
-            name=str(item.get('name') or '').strip()
-            try: confidence=max(0.0,min(1.0,float(item.get('confidence',0))))
-            except (TypeError,ValueError): confidence=0.0
+            raw_name = item.get("name")
+            if not isinstance(raw_name, str):
+                continue
+            name = raw_name.strip()
+            raw_confidence = item.get("confidence", 0)
+            try:
+                confidence = (
+                    max(0.0, min(1.0, float(raw_confidence)))
+                    if not isinstance(raw_confidence, bool) else 0.0
+                )
+                if confidence != confidence:
+                    confidence = 0.0
+            except (TypeError, ValueError, OverflowError):
+                confidence = 0.0
             if not name or confidence<0.7: continue
             item_core=self._sanitize_character_core(item.get("core"), name)
             item_dynamic=self._sanitize_character_dynamic(item.get("dynamic"))
