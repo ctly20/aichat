@@ -95,11 +95,31 @@ class LongTermMemory:
                 (world_id, category, title, content),
             ).fetchone()
             if exists:
+                existing_row = c.execute(
+                    "SELECT tags_json,source_message_ids,source_event_ids FROM memory_entries WHERE memory_id=?",
+                    (exists["memory_id"],),
+                ).fetchone()
+                merged_tags = list(dict.fromkeys(
+                    self._decode_string_list(existing_row["tags_json"]) + tags
+                ))[:30]
+                merged_messages = list(dict.fromkeys(
+                    self._decode_string_list(existing_row["source_message_ids"]) + source_message_ids
+                ))[-500:]
+                merged_events = list(dict.fromkeys(
+                    self._decode_string_list(existing_row["source_event_ids"]) + source_event_ids
+                ))[-500:]
                 c.execute(
                     """UPDATE memory_entries
-                    SET importance=MAX(importance,?),pinned=MAX(pinned,?),active=1,updated_at=?
+                    SET importance=MAX(importance,?),pinned=MAX(pinned,?),active=1,
+                        tags_json=?,source_message_ids=?,source_event_ids=?,updated_at=?
                     WHERE memory_id=?""",
-                    (importance, int(bool(pinned)), now, exists["memory_id"]),
+                    (
+                        importance, int(bool(pinned)),
+                        json.dumps(merged_tags, ensure_ascii=False),
+                        json.dumps(merged_messages, ensure_ascii=False),
+                        json.dumps(merged_events, ensure_ascii=False),
+                        now, exists["memory_id"],
+                    ),
                 )
                 return exists["memory_id"]
             memory_id = "mem_" + uuid.uuid4().hex[:12]
