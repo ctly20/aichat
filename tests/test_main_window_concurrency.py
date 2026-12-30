@@ -27,6 +27,9 @@ class _IdleWorker:
     def start(self):
         pass
 
+    def isRunning(self):
+        return False
+
 
 class MainWindowConcurrencyTests(unittest.TestCase):
     @classmethod
