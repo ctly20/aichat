@@ -259,7 +259,11 @@ class CharacterManager:
                 for claim in list(left_values if isinstance(left_values, list) else []) + list(right_values if isinstance(right_values, list) else []):
                     if isinstance(claim, dict):
                         content = str(claim.get("content", "")).strip()
-                        if content and (content not in merged or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)):
+                        if content and (
+                            content not in merged
+                            or claim.get("status") == "corrected"
+                            or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)
+                        ):
                             merged[content] = claim
                 return list(merged.values())[-12:]
             for cognition in cognition_rows:
@@ -550,7 +554,7 @@ class CharacterManager:
                         "content": content, "source": item_source,
                         "confidence": item_confidence, "status": status,
                     }
-                    if existing is None or item_confidence >= float(existing.get("confidence", 0.0)):
+                    if existing is None or status == "corrected" or item_confidence >= float(existing.get("confidence", 0.0)):
                         merged[content] = candidate
                 return list(merged.values())[-max_items:]
 
