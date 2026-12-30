@@ -76,6 +76,67 @@ class CharacterCognitionTests(unittest.TestCase):
         self.assertEqual(item["awareness"], "acquainted")
         self.assertEqual(item["impression"], "玩家确认两人相识")
 
+    def test_explicitly_corrected_belief_is_retained_as_corrected(self):
+        self.manager.update_character_cognition(
+            self.world_id, self.a, self.b, awareness="acquainted",
+            beliefs=[{"content": "角色B是城堡的主人", "source": "rumor",
+                      "confidence": 0.9, "status": "current"}],
+            source="auto", confidence=0.8,
+        )
+        self.manager.update_character_cognition(
+            self.world_id, self.a, self.b,
+            beliefs=[{"content": "角色B是城堡的主人", "source": "direct_observation",
+                      "confidence": 0.1, "status": "corrected"}],
+            source="auto", confidence=0.8,
+        )
+        record = next(row for row in self.manager.list_character_cognitions(self.world_id, self.a)
+                      if row["target_character_id"] == self.b)
+        belief = record["beliefs"][0]
+        self.assertEqual(belief["content"], "角色B是城堡的主人")
+        self.assertEqual(belief["status"], "corrected")
+
+    def test_analyzer_updates_only_observer_direction(self):
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps({
+                    "characters": [],
+                    "relationships": [],
+                    "world_state_patch": {},
+                    "events": [{
+                        "time": "第1日", "location": "未知",
+                        "participants": ["角色C"],
+                        "summary": "玩家通过信件向角色C介绍角色A",
+                        "result": "角色C听说角色A",
+                        "state_changes": [], "unresolved_hooks": [],
+                    }],
+                    "character_updates": [],
+                    "cognition_updates": [{
+                        "observer": "角色C", "target": "角色A",
+                        "awareness": "heard_of",
+                        "impression": "角色C从玩家的信件中听说角色A",
+                        "known_facts": [{
+                            "content": "角色A居住在庄园",
+                            "source": "player_told", "confidence": 0.95,
+                        }],
+                        "beliefs": [],
+                        "confidence": 0.95,
+                    }],
+                }, ensure_ascii=False)
+        from ai.world_analyzer import WorldAnalyzer
+        WorldAnalyzer(self.db, FakeAPI(), {"model_id": "fake"}).analyze(
+            self.world_id, "玩家写信告诉角色C有关角色A的事情"
+        )
+        c_view = {
+            row["target_character_id"]: row
+            for row in self.manager.list_character_cognitions(self.world_id, self.c)
+        }
+        a_view = {
+            row["target_character_id"]: row
+            for row in self.manager.list_character_cognitions(self.world_id, self.a)
+        }
+        self.assertEqual(c_view[self.a]["awareness"], "heard_of")
+        self.assertEqual(a_view[self.c]["awareness"], "unknown")
+
     def test_cognition_is_world_scoped_and_duplicate_merge_preserves_direction(self):
         self.manager.update_character_cognition(
             self.world_id, self.c, self.a, awareness="met",
