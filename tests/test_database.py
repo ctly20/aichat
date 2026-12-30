@@ -181,6 +181,47 @@ class DatabaseIsolationTests(unittest.TestCase):
         imported=manager.import_world(path,"导入副本")
         self.assertEqual(self.db.world_message_count(imported),1)
 
+    def test_world_export_import_remaps_memory_provenance_ids(self):
+        first=self.db.list_worlds()[0]["world_id"]
+        self.db.add_message(first,"user","这条消息用于记忆来源追溯")
+        with self.db.connect() as c:
+            message_id=c.execute(
+                "SELECT message_id FROM chat_messages WHERE world_id=? ORDER BY created_at DESC LIMIT 1",(first,)
+            ).fetchone()["message_id"]
+        event_id=WorldStateManager(self.db).create_event(
+            first,{"summary":"记忆来源事件","participants":[]}
+        )
+        with self.db.connect() as c:
+            c.execute("""INSERT INTO memory_entries(
+                memory_id,world_id,category,title,content,importance,pinned,tags_json,
+                source_message_ids,source_event_ids,active,created_at,updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",(
+                "mem_provenance_test",first,"important_event","来源追溯测试","记忆内容",8,0,"[]",
+                json.dumps([message_id]),json.dumps([event_id]),1,"now","now"
+            ))
+        path=Path(self.tmp.name)/"world_provenance.json"
+        manager=BackupManager(self.db)
+        manager.export_world(first,path)
+        imported=manager.import_world(path,"来源追溯导入副本")
+        with self.db.connect() as c:
+            memory=c.execute(
+                "SELECT source_message_ids,source_event_ids FROM memory_entries WHERE world_id=?",(imported,)
+            ).fetchone()
+            imported_message_ids={r["message_id"] for r in c.execute(
+                "SELECT message_id FROM chat_messages WHERE world_id=?",(imported,)
+            ).fetchall()}
+            imported_event_ids={r["event_id"] for r in c.execute(
+                "SELECT event_id FROM world_events WHERE world_id=?",(imported,)
+            ).fetchall()}
+        saved_message_ids=json.loads(memory["source_message_ids"])
+        saved_event_ids=json.loads(memory["source_event_ids"])
+        self.assertEqual(len(saved_message_ids),1)
+        self.assertEqual(len(saved_event_ids),1)
+        self.assertNotEqual(saved_message_ids[0],message_id)
+        self.assertNotEqual(saved_event_ids[0],event_id)
+        self.assertIn(saved_message_ids[0],imported_message_ids)
+        self.assertIn(saved_event_ids[0],imported_event_ids)
+
     def test_openai_compatible_client_formats_request(self):
         from unittest.mock import patch
         import io
