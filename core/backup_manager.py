@@ -112,10 +112,66 @@ class BackupManager:
         finally:
             temp.unlink(missing_ok=True)
         return str(dest)
+    @staticmethod
+    def _validate_import_json(tables, global_characters, global_plugins):
+        """Reject malformed JSON columns before an imported world can be committed."""
+        def check(rows, fields, table_name):
+            for index, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    raise ValueError(f"导入数据无效：{table_name} 第 {index + 1} 条记录不是对象")
+                for field, expected in fields.items():
+                    raw = row.get(field)
+                    try:
+                        value = json.loads(raw) if isinstance(raw, str) else raw
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"导入数据无效：{table_name}.{field} 不是有效 JSON"
+                        ) from exc
+                    if not isinstance(value, expected):
+                        expected_name = "对象" if expected is dict else "数组" if expected is list else "JSON 值"
+                        raise ValueError(
+                            f"导入数据无效：{table_name}.{field} 必须是 JSON{expected_name}"
+                        )
+
+        check(global_characters, {"core_json": dict}, "global_characters")
+        check(global_plugins, {"definition_json": dict}, "global_plugins")
+        specs = {
+            "world_characters": {"core_json": dict, "dynamic_json": dict},
+            "world_states": {"state_json": dict},
+            "world_events": {"event_json": dict},
+            "memory_summaries": {"summary_json": dict, "source_event_ids": list},
+            "memory_entries": {
+                "tags_json": list, "source_message_ids": list, "source_event_ids": list
+            },
+            "memory_snapshots": {"snapshot_json": dict},
+            "character_relationship_history": {
+                "old_value_json": object, "new_value_json": object,
+                "source_event_ids_json": list
+            },
+            "character_cognition": {
+                "facts_json": list, "beliefs_json": list,
+                "source_event_ids_json": list
+            },
+            "world_plugin_instances": {"state_json": dict},
+        }
+        for table_name, fields in specs.items():
+            check(tables.get(table_name, []), fields, table_name)
+
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
-        if payload.get("format")!="WorldSystemWorldExport": raise ValueError("不是有效的世界系统导出文件")
+        if not isinstance(payload, dict) or payload.get("format")!="WorldSystemWorldExport":
+            raise ValueError("不是有效的世界系统导出文件")
         tables=payload.get("tables",{})
+        if not isinstance(tables, dict):
+            raise ValueError("导入数据无效：tables 必须是对象")
+        for table_name, rows in tables.items():
+            if not isinstance(rows, list):
+                raise ValueError(f"导入数据无效：{table_name} 必须是数组")
+        global_characters = payload.get("global_characters", [])
+        global_plugins = payload.get("global_plugins", [])
+        if not isinstance(global_characters, list) or not isinstance(global_plugins, list):
+            raise ValueError("导入数据无效：全局人物卡或角色数据必须是数组")
+        self._validate_import_json(tables, global_characters, global_plugins)
         import_tag=uuid.uuid4().hex[:8]
         id_map={}
         with self.db.connect() as c:
