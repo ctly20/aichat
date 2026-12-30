@@ -183,7 +183,11 @@ class DatabaseIsolationTests(unittest.TestCase):
 
     def test_world_export_import_remaps_memory_provenance_ids(self):
         first=self.db.list_worlds()[0]["world_id"]
-        message_id=self.db.add_message(first,"user","这条消息用于记忆来源追溯")
+        self.db.add_message(first,"user","这条消息用于记忆来源追溯")
+        with self.db.connect() as c:
+            message_id=c.execute(
+                "SELECT message_id FROM chat_messages WHERE world_id=? ORDER BY created_at DESC LIMIT 1",(first,)
+            ).fetchone()["message_id"]
         event_id=WorldStateManager(self.db).create_event(
             first,{"summary":"记忆来源事件","participants":[]}
         )
