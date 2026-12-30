@@ -49,17 +49,44 @@ class LongTermMemory:
     def __init__(self, db):
         self.db = db
 
+    @staticmethod
+    def _normalize_string_list(value, field_name, max_items=100, max_length=200):
+        if value is None:
+            return []
+        if not isinstance(value, (list, tuple, set)):
+            raise ValueError(f"{field_name} 必须是字符串数组")
+        result = []
+        for item in list(value)[:max_items]:
+            if not isinstance(item, str):
+                raise ValueError(f"{field_name} 只能包含文本")
+            clean = item.strip()[:max_length]
+            if clean and clean not in result:
+                result.append(clean)
+        return result
+
+    @staticmethod
+    def _decode_string_list(raw):
+        try:
+            value = json.loads(raw or "[]")
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(value, list):
+            return []
+        return [item for item in value if isinstance(item, str)]
+
     def add(
         self, world_id, title, content, category="event", importance=5,
         pinned=False, tags=None, source_message_ids=None, source_event_ids=None,
     ):
         title = str(title or "").strip()
         content = str(content or "").strip()
-        category = category if category in self.CATEGORIES else "event"
+        category = category if isinstance(category, str) and category in self.CATEGORIES else "event"
         if not title or not content:
             raise ValueError("记忆标题和内容不能为空")
         importance = max(1, min(10, int(importance)))
-        tags = [str(x).strip() for x in (tags or []) if str(x).strip()]
+        tags = self._normalize_string_list(tags, "记忆标签", max_items=30, max_length=80)
+        source_message_ids = self._normalize_string_list(source_message_ids, "来源消息", max_items=500, max_length=128)
+        source_event_ids = self._normalize_string_list(source_event_ids, "来源事件", max_items=500, max_length=128)
         now = now_iso()
         with self.db.connect() as c:
             exists = c.execute(
@@ -68,11 +95,31 @@ class LongTermMemory:
                 (world_id, category, title, content),
             ).fetchone()
             if exists:
+                existing_row = c.execute(
+                    "SELECT tags_json,source_message_ids,source_event_ids FROM memory_entries WHERE memory_id=?",
+                    (exists["memory_id"],),
+                ).fetchone()
+                merged_tags = list(dict.fromkeys(
+                    self._decode_string_list(existing_row["tags_json"]) + tags
+                ))[:30]
+                merged_messages = list(dict.fromkeys(
+                    self._decode_string_list(existing_row["source_message_ids"]) + source_message_ids
+                ))[-500:]
+                merged_events = list(dict.fromkeys(
+                    self._decode_string_list(existing_row["source_event_ids"]) + source_event_ids
+                ))[-500:]
                 c.execute(
                     """UPDATE memory_entries
-                    SET importance=MAX(importance,?),pinned=MAX(pinned,?),active=1,updated_at=?
+                    SET importance=MAX(importance,?),pinned=MAX(pinned,?),active=1,
+                        tags_json=?,source_message_ids=?,source_event_ids=?,updated_at=?
                     WHERE memory_id=?""",
-                    (importance, int(bool(pinned)), now, exists["memory_id"]),
+                    (
+                        importance, int(bool(pinned)),
+                        json.dumps(merged_tags, ensure_ascii=False),
+                        json.dumps(merged_messages, ensure_ascii=False),
+                        json.dumps(merged_events, ensure_ascii=False),
+                        now, exists["memory_id"],
+                    ),
                 )
                 return exists["memory_id"]
             memory_id = "mem_" + uuid.uuid4().hex[:12]
@@ -95,7 +142,9 @@ class LongTermMemory:
         values = {key: value for key, value in changes.items() if key in allowed}
         if not values:
             return False
-        if "category" in values and values["category"] not in self.CATEGORIES:
+        if "category" in values and (
+            not isinstance(values["category"], str) or values["category"] not in self.CATEGORIES
+        ):
             values["category"] = "event"
         if "title" in values:
             values["title"] = str(values["title"]).strip()
@@ -107,7 +156,10 @@ class LongTermMemory:
             if key in values:
                 values[key] = int(bool(values[key]))
         if "tags" in values:
-            values["tags_json"] = json.dumps(values.pop("tags"), ensure_ascii=False)
+            values["tags_json"] = json.dumps(
+                self._normalize_string_list(values.pop("tags"), "记忆标签", max_items=30, max_length=80),
+                ensure_ascii=False,
+            )
         values["updated_at"] = now_iso()
         assignments = ",".join(f"{key}=?" for key in values)
         with self.db.connect() as c:
@@ -138,9 +190,9 @@ class LongTermMemory:
         with self.db.connect() as c:
             rows = [dict(row) for row in c.execute(sql, args).fetchall()]
         for row in rows:
-            row["tags"] = json.loads(row.pop("tags_json") or "[]")
-            row["source_message_ids"] = json.loads(row.pop("source_message_ids") or "[]")
-            row["source_event_ids"] = json.loads(row.pop("source_event_ids") or "[]")
+            row["tags"] = self._decode_string_list(row.pop("tags_json"))
+            row["source_message_ids"] = self._decode_string_list(row.pop("source_message_ids"))
+            row["source_event_ids"] = self._decode_string_list(row.pop("source_event_ids"))
             row["pinned"] = bool(row["pinned"])
             row["active"] = bool(row["active"])
         return rows
@@ -288,12 +340,17 @@ class LongTermMemory:
                 continue
             try:
                 importance = int(item.get("importance", 5))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 importance = 5
+            raw_tags = item.get("tags", [])
+            tags = [value for value in raw_tags if isinstance(value, str)] if isinstance(raw_tags, list) else []
+            pinned = item.get("pinned", False)
+            if not isinstance(pinned, bool):
+                pinned = False
             saved.append(
                 self.add(
                     world_id, title, body, item.get("category", "event"),
-                    importance, item.get("pinned", False), item.get("tags", []),
+                    importance, pinned, tags,
                     source_event_ids=source_event_ids or [],
                 )
             )
