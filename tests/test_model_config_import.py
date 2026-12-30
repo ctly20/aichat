@@ -26,6 +26,17 @@ class ModelConfigImportTests(unittest.TestCase):
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0][0]["display_name"], "local")
 
+    def test_rejects_invalid_boolean_and_provider_fields(self):
+        base = {"name": "invalid", "base_url": "http://127.0.0.1:9931/v1", "model": "test"}
+        for extra, message in (
+            ({"enabled": "sometimes"}, "布尔值"),
+            ({"provider": "unknown-provider"}, "服务类型"),
+            ({"base_url": "file:///tmp/model"}, "HTTP/HTTPS"),
+        ):
+            with self.subTest(extra=extra):
+                with self.assertRaisesRegex(ValueError, message):
+                    parse_imported_model_configs({**base, **extra})
+
     def test_rejects_invalid_token_limits(self):
         data = {"name": "invalid", "base_url": "http://127.0.0.1:9931/v1",
                 "model": "test", "context_window": 2048, "max_output_tokens": 2048}
