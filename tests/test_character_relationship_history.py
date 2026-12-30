@@ -51,12 +51,17 @@ class CharacterRelationshipHistoryTests(unittest.TestCase):
         )
         rows = self.manager.list_relationship_history(self.world_id, self.left)
         self.assertEqual(len(rows), 6)
+        right_rows = self.manager.list_relationship_history(self.world_id, self.right)
+        self.assertEqual(len(right_rows), 6)
+        self.assertEqual({row["history_id"] for row in rows}, {row["history_id"] for row in right_rows})
         self.assertTrue(any(row["field_name"] == "relationship_strength"
                             and row["old_value"] == 10 and row["new_value"] == 25
                             for row in rows))
         self.assertTrue(self.manager.delete_relationship(self.world_id, rid))
         rows = self.manager.list_relationship_history(self.world_id, self.left)
         self.assertTrue(any(row["field_name"] == "relationship_deleted" for row in rows))
+        deleted = self.manager.list_relationship_history(self.world_id, self.right)
+        self.assertTrue(any(row["field_name"] == "relationship_deleted" for row in deleted))
 
     def test_manual_relationship_is_not_overwritten_by_analysis(self):
         self.manager.set_relationship(
@@ -73,6 +78,17 @@ class CharacterRelationshipHistoryTests(unittest.TestCase):
         relationships = self.manager.list_relationships(self.world_id, self.left)
         self.assertEqual(relationships[0]["strength"], 80)
         self.assertEqual(relationships[0]["description"], "玩家确认")
+
+    def test_merge_preserves_relationship_history_for_both_endpoints(self):
+        duplicate = self.manager.create(self.world_id, "重复人物")
+        rid = self.manager.set_relationship(self.world_id, duplicate, self.right, "旧识", "曾经相识", 20)
+        self.manager.merge(self.world_id, self.left, duplicate)
+        left_rows = self.manager.list_relationship_history(self.world_id, self.left)
+        right_rows = self.manager.list_relationship_history(self.world_id, self.right)
+        left_ids = {row["history_id"] for row in left_rows if row["relationship_id"] == rid}
+        right_ids = {row["history_id"] for row in right_rows if row["relationship_id"] == rid}
+        self.assertTrue(left_ids)
+        self.assertEqual(left_ids, right_ids)
 
     def test_history_is_world_scoped(self):
         self.manager.apply_analysis_update(
