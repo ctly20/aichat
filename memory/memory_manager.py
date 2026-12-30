@@ -3,6 +3,37 @@ from core.database import now_iso
 from ai.prompt_manager import COMPRESSION_PROMPT
 from ai.json_utils import parse_json_object
 
+
+SUMMARY_REQUIRED_FIELDS = {
+    "world_state", "timeline", "characters", "events", "unresolved_hooks",
+    "protected_hard_rules", "recent_important_quotes", "unknowns",
+}
+
+
+def validate_compressed_summary(summary, hard_rules=None):
+    """Reject malformed compression output and deterministically restore hard rules."""
+    if not isinstance(summary, dict):
+        raise ValueError("压缩结果必须是 JSON 对象")
+    missing = SUMMARY_REQUIRED_FIELDS - set(summary)
+    if missing:
+        raise ValueError("压缩结果缺少必要字段：" + "、".join(sorted(missing)))
+    if not isinstance(summary.get("world_state"), dict):
+        raise ValueError("压缩结果中的 world_state 必须是对象")
+    for key in SUMMARY_REQUIRED_FIELDS - {"world_state"}:
+        if not isinstance(summary.get(key), list):
+            raise ValueError(f"压缩结果中的 {key} 必须是数组")
+    for key in ("timeline", "characters", "events"):
+        if any(not isinstance(item, dict) for item in summary[key]):
+            raise ValueError(f"压缩结果中的 {key} 只能包含对象")
+    # The model may summarize hard rules, but it may never rewrite or omit them.
+    preserved = list(hard_rules or [])
+    existing = summary.get("protected_hard_rules", [])
+    for rule in existing:
+        if rule not in preserved:
+            preserved.append(rule)
+    summary["protected_hard_rules"] = preserved
+    return summary
+
 class MemoryManager:
     def __init__(self, db): self.db=db
     def create_snapshot(self, world_id, source, snapshot):
@@ -51,8 +82,7 @@ class MemoryManager:
             "protected_character_profiles":protected_characters,"protected_recent_dialogue":recent_messages,"old_structured_summaries":[json.loads(r["summary_json"]) for r in old_rows]},ensure_ascii=False)
         raw=api_client.chat(model_config["model_id"],[{"role":"system","content":COMPRESSION_PROMPT},{"role":"user","content":payload}],temperature=0,max_tokens=model_config.get("max_output_tokens",2048))
         compacted=parse_json_object(raw)
-        required={"world_state","timeline","characters","events","unresolved_hooks","protected_hard_rules","recent_important_quotes","unknowns"}
-        if not required.issubset(compacted): raise ValueError("长期摘要合并结果缺少必要字段")
+        compacted = validate_compressed_summary(compacted, hard_rules)
         summary_id="sum_"+uuid.uuid4().hex[:12]
         source_ids=[]
         for row in old_rows:
