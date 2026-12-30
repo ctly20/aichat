@@ -351,5 +351,61 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.db.delete_model_config(mid)
         self.assertIsNone(self.db.get_model_config(mid))
 
+
+    def test_world_import_drops_unmapped_cross_world_references(self):
+        wid=self.db.active_world()["world_id"]
+        character_id=CharacterManager(self.db).create(
+            wid,"导入角色",{"name":"导入角色"},{"affection":0}
+        )
+        event_id=WorldStateManager(self.db).create_event(
+            wid,{"summary":"导入事件","participants":[character_id]}
+        )
+        with self.db.connect() as c:
+            c.execute(
+                "UPDATE world_events SET event_json=? WHERE world_id=? AND event_id=?",
+                (json.dumps({"event_id":event_id,"participants":[character_id,"ghost_character"],
+                    "state_changes":[{"character_id":"ghost_character","field":"affection","value":99}]}),
+                 wid,event_id),
+            )
+            c.execute(
+                "UPDATE world_states SET state_json=? WHERE world_id=?",
+                (json.dumps({"active_events":[event_id,"ghost_event"],
+                    "scene_participant_ids":[character_id,"ghost_character"]}),wid),
+            )
+            c.execute(
+                """INSERT INTO character_relationship_history(
+                    history_id,world_id,character_id,relationship_id,related_character_id,
+                    field_name,old_value_json,new_value_json,source,created_at,source_event_ids_json
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                ("history_cross_world",wid,character_id,"ghost_relationship","ghost_character",
+                 "strength","0","1","test","now",json.dumps([event_id,"ghost_event"])),
+            )
+        path=Path(self.tmp.name)/"world_cross_refs.json"
+        manager=BackupManager(self.db)
+        manager.export_world(wid,path)
+        imported=manager.import_world(path,"跨世界引用测试")
+        with self.db.connect() as c:
+            imported_character=c.execute(
+                "SELECT character_id FROM world_characters WHERE world_id=?",(imported,)
+            ).fetchone()["character_id"]
+            imported_event=c.execute(
+                "SELECT event_id,event_json FROM world_events WHERE world_id=?",(imported,)
+            ).fetchone()
+            imported_state=json.loads(c.execute(
+                "SELECT state_json FROM world_states WHERE world_id=?",(imported,)
+            ).fetchone()["state_json"])
+            history=c.execute(
+                "SELECT relationship_id,related_character_id,source_event_ids_json "
+                "FROM character_relationship_history WHERE world_id=?",(imported,)
+            ).fetchone()
+        event=json.loads(imported_event["event_json"])
+        self.assertEqual(event["participants"],[imported_character])
+        self.assertNotIn("character_id",event["state_changes"][0])
+        self.assertEqual(imported_state["active_events"],[imported_event["event_id"]])
+        self.assertEqual(imported_state["scene_participant_ids"],[imported_character])
+        self.assertIsNone(history["relationship_id"])
+        self.assertIsNone(history["related_character_id"])
+        self.assertEqual(json.loads(history["source_event_ids_json"]),[imported_event["event_id"]])
+
 if __name__ == "__main__":
     unittest.main()
