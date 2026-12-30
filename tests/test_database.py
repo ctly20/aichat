@@ -117,6 +117,18 @@ class DatabaseIsolationTests(unittest.TestCase):
         with self.db.connect() as c:
             self.assertEqual(c.execute("SELECT compressed FROM world_events WHERE event_id=?",(ids[0],)).fetchone()["compressed"],0)
 
+
+    def test_backup_and_export_reject_live_database_as_destination(self):
+        wid=self.db.active_world()["world_id"]
+        manager=BackupManager(self.db)
+        original=self.db.path.read_bytes()
+        with self.assertRaisesRegex(ValueError,"备份目标"):
+            manager.backup_database(self.db.path)
+        with self.assertRaisesRegex(ValueError,"导出目标"):
+            manager.export_world(wid,self.db.path)
+        self.assertEqual(self.db.path.read_bytes(),original)
+        self.assertEqual(self.db.active_world()["world_id"],wid)
+
     def test_failed_world_import_rolls_back_new_world_and_active_world(self):
         wid=self.db.active_world()["world_id"]
         before_worlds={row["world_id"] for row in self.db.list_worlds()}

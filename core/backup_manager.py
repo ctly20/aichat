@@ -22,7 +22,10 @@ WORLD_TABLES={
 class BackupManager:
     def __init__(self,db): self.db=db
     def backup_database(self,destination):
-        dest=Path(destination); dest.parent.mkdir(parents=True,exist_ok=True)
+        dest=Path(destination).expanduser().resolve()
+        if dest == self.db.path.expanduser().resolve():
+            raise ValueError("备份目标不能是当前正在使用的数据库文件")
+        dest.parent.mkdir(parents=True,exist_ok=True)
         source=sqlite3.connect(self.db.path); target=sqlite3.connect(dest)
         try: source.backup(target)
         finally: target.close(); source.close()
@@ -75,6 +78,9 @@ class BackupManager:
             if temp.exists():
                 temp.unlink(missing_ok=True)
     def export_world(self,world_id,destination):
+        dest=Path(destination).expanduser().resolve()
+        if dest == self.db.path.expanduser().resolve():
+            raise ValueError("世界导出目标不能是当前正在使用的数据库文件")
         with self.db.connect() as c:
             world=c.execute("SELECT * FROM worlds WHERE world_id=?",(world_id,)).fetchone()
             if not world: raise ValueError("世界不存在")
@@ -95,8 +101,9 @@ class BackupManager:
             if plugin_ids:
                 marks=",".join("?" for _ in plugin_ids)
                 payload["global_plugins"]=[dict(r) for r in c.execute(f"SELECT * FROM plugins WHERE plugin_id IN ({marks})",plugin_ids).fetchall()]
-        Path(destination).write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8")
-        return str(destination)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        dest.write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8")
+        return str(dest)
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
         if payload.get("format")!="WorldSystemWorldExport": raise ValueError("不是有效的世界系统导出文件")
