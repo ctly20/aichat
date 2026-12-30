@@ -86,8 +86,7 @@ class CharacterManager:
         list_fields = {"goals", "knowledge", "injuries", "inventory"}
         string_fields = {
             "opinion_of_player", "relationship_progress", "current_state",
-            "current_location", "current_intention", "schedule",
-            "current_personality_stage",
+            "current_location", "current_intention", "current_personality_stage",
         }
         changed = False
         with self.db.connect() as c:
@@ -113,7 +112,34 @@ class CharacterManager:
             for key, value in proposed.items():
                 if key == "affection" or key in locked or value in (None, "", "未知"):
                     continue
-                if key in list_fields and isinstance(value, list):
+                if key == "schedule":
+                    clean = None
+                    if isinstance(value, str):
+                        clean = value.strip()[:1000]
+                    elif isinstance(value, list):
+                        entries = []
+                        for entry in value[:24]:
+                            if not isinstance(entry, dict):
+                                continue
+                            raw_time = str(entry.get("time", "")).strip()
+                            try:
+                                hour_text, minute_text = raw_time.split(":", 1)
+                                hour, minute = int(hour_text), int(minute_text)
+                            except (ValueError, TypeError):
+                                continue
+                            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                                continue
+                            item = {"time": f"{hour:02d}:{minute:02d}"}
+                            for field in ("location", "activity", "description"):
+                                text = entry.get(field)
+                                if isinstance(text, str) and text.strip():
+                                    item[field] = text.strip()[:300]
+                            entries.append(item)
+                        clean = entries
+                    if clean is not None and dynamic.get(key) != clean:
+                        dynamic[key] = clean
+                        changed = True
+                elif key in list_fields and isinstance(value, list):
                     clean = [str(item).strip()[:300] for item in value[:12] if str(item).strip()]
                     if dynamic.get(key) != clean:
                         dynamic[key] = clean
