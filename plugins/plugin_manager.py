@@ -2,7 +2,7 @@ import json, uuid
 from core.database import now_iso
 
 class PluginManager:
-    TEXT_FIELDS = ("character_name", "identity", "description", "detailed_description", "call_name", "title")
+    TEXT_FIELDS = ("character_name", "identity", "description", "detailed_description", "call_name", "player_title", "title")
 
     def __init__(self, db): self.db=db
 
@@ -55,7 +55,9 @@ class PluginManager:
                 definition = json.loads(row["definition_json"])
             except (TypeError, ValueError):
                 definition = {}
-            if not isinstance(definition, dict):
+            try:
+                definition = self._normalize_definition(row["name"], definition)
+            except ValueError:
                 definition = {}
             result.append({**dict(row), "definition": definition})
         return result
@@ -84,7 +86,10 @@ class PluginManager:
         with self.db.connect() as c:
             row=c.execute("SELECT name,definition_json FROM plugins WHERE plugin_id=? AND enabled=1",(plugin_id,)).fetchone()
             if not row: raise ValueError("人物卡不存在或已禁用")
-            definition=json.loads(row["definition_json"])
+            try:
+                definition = self._normalize_definition(row["name"], json.loads(row["definition_json"]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("人物卡数据损坏或格式无效，无法应用。") from exc
         name=definition.get("character_name") or row["name"]
         manager=CharacterManager(self.db)
         existing=next((x for x in manager.list_world(world_id,include_ignored=True) if x["canonical_name"].casefold()==name.casefold()),None)
@@ -117,7 +122,10 @@ class PluginManager:
         with self.db.connect() as c:
             row=c.execute("SELECT definition_json FROM plugins WHERE plugin_id=?",(plugin_id,)).fetchone()
             if not row: raise ValueError("人物卡不存在")
-            definition=json.loads(row["definition_json"])
+            try:
+                definition = self._normalize_definition("", json.loads(row["definition_json"]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("人物卡数据损坏或格式无效。") from exc
             if profile_name not in definition.get("personality_profiles",[]): raise ValueError("人物卡没有该人设档位")
             instance=c.execute("SELECT state_json FROM world_plugin_instances WHERE world_id=? AND plugin_id=? AND character_id=?",(world_id,plugin_id,character_id)).fetchone()
             if not instance: raise ValueError("当前世界尚未应用该人物卡")
