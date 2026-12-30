@@ -153,7 +153,7 @@ class NPCDirector:
         if not isinstance(updates, list):
             return 0
         by_name = {x["canonical_name"].casefold(): x for x in self.characters.list_world(world_id, include_ignored=True)}
-        allowed = {"goals", "current_intention", "knowledge", "current_location", "current_state", "schedule", "faction"}
+        allowed = {"goals", "current_intention", "knowledge", "current_location", "current_state", "schedule", "faction", "autonomy_enabled"}
         changed = 0
         for item in updates:
             if not isinstance(item, dict):
