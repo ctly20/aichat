@@ -65,6 +65,8 @@ class WorldAnalyzer:
             value = raw.get(field)
             if isinstance(value, str) and value.strip():
                 dynamic[field] = value.strip()[:1000]
+            elif field in raw and field in {"current_location", "current_state"}:
+                dynamic[field] = "未知"
         for field in ("injuries", "inventory", "goals", "knowledge"):
             if field in raw:
                 dynamic[field] = cls._clean_text_list(raw[field])
