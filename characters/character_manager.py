@@ -645,6 +645,8 @@ class CharacterManager:
     def update_npc_profile(self, world_id, character_id, fields, source="manual"):
         allowed={"goals","motivations","secrets","knowledge","behavior_rules","current_intention",
                  "autonomy_enabled","schedule","faction","trust_level","current_location","current_state"}
+        if not isinstance(fields, dict):
+            raise ValueError("NPC 动态更新必须是对象")
         with self.db.connect() as c:
             row=c.execute("SELECT core_json,dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
                           (world_id,character_id)).fetchone()
@@ -655,7 +657,14 @@ class CharacterManager:
                 target=core if key in {"motivations","secrets","behavior_rules","faction"} else dynamic
                 target[key]=value
             if source=="manual":
-                dynamic["_npc_manual_fields"]=sorted(set(dynamic.get("_npc_manual_fields",[])) |
-                    {k for k in fields if k in allowed and k not in {"motivations","secrets","behavior_rules","faction"}})
+                existing_locks = dynamic.get("_npc_manual_fields", [])
+                if not isinstance(existing_locks, (list, tuple, set)):
+                    existing_locks = []
+                locks = {value for value in existing_locks if isinstance(value, str)}
+                locks.update(
+                    key for key in fields
+                    if key in allowed and key not in {"motivations","secrets","behavior_rules","faction"}
+                )
+                dynamic["_npc_manual_fields"] = sorted(locks)
             c.execute("UPDATE world_characters SET core_json=?,dynamic_json=? WHERE world_id=? AND character_id=?",
                       (json.dumps(core,ensure_ascii=False),json.dumps(dynamic,ensure_ascii=False),world_id,character_id))
