@@ -125,6 +125,12 @@ class BackupManager:
         def reject_constant(value):
             raise ValueError(f"非标准 JSON 数值：{value}")
 
+        def parse_finite_float(value):
+            parsed = float(value)
+            if not math.isfinite(parsed):
+                raise ValueError(f"超出范围的 JSON 数值：{value}")
+            return parsed
+
         def finite_tree(value):
             if isinstance(value, float):
                 return math.isfinite(value)
@@ -192,7 +198,7 @@ class BackupManager:
             raw = row.get(field, default)
             if isinstance(raw, str):
                 try:
-                    return json.loads(raw, parse_constant=reject_constant, parse_float=_parse_finite_float)
+                    return json.loads(raw, parse_constant=reject_constant, parse_float=parse_finite_float)
                 except (TypeError, ValueError):
                     return default
             return raw
