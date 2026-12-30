@@ -30,12 +30,19 @@ class WorldStateManager:
                 (world_id,payload,now_iso()))
 
     def create_event(self, world_id, event):
+        if not isinstance(event, dict):
+            raise ValueError("剧情事件必须是对象")
         event_id=event.get("event_id") or "event_"+uuid.uuid4().hex[:12]
         payload=dict(event); payload["event_id"]=event_id
+        participants = payload.get("participants", [])
+        if not isinstance(participants, (list, tuple, set)):
+            participants = []
+        participants = [cid for cid in participants if isinstance(cid, str) and cid]
+        payload["participants"] = participants
         with self.db.connect() as c:
             c.execute("INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) VALUES(?,?,?,?,?)",
                       (event_id,world_id,json.dumps(payload,ensure_ascii=False),0,now_iso()))
-            for cid in set(payload.get("participants",[])):
+            for cid in set(participants):
                 exists=c.execute("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?",(world_id,cid)).fetchone()
                 if exists:
                     c.execute("INSERT OR IGNORE INTO character_events(world_id,character_id,event_id) VALUES(?,?,?)",
@@ -46,7 +53,15 @@ class WorldStateManager:
         sql="SELECT event_json FROM world_events WHERE world_id=?"
         args=[world_id]
         if not include_compressed: sql+=" AND compressed=0"
-        sql+=" ORDER BY created_at DESC LIMIT ?"; args.append(limit)
+        sql+=" ORDER BY created_at DESC LIMIT ?"; args.append(max(1, min(1000, int(limit))))
         with self.db.connect() as c:
             rows=c.execute(sql,args).fetchall()
-        return [json.loads(r["event_json"]) for r in reversed(rows)]
+        events = []
+        for row in reversed(rows):
+            try:
+                event = json.loads(row["event_json"])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(event, dict):
+                events.append(event)
+        return events
