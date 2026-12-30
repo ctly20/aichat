@@ -62,6 +62,23 @@ class CharacterAnalysisSafetyTests(unittest.TestCase):
         self.assertNotIn("current_location", dynamic)
         self.assertNotIn("inventory", dynamic)
 
+    def test_structured_npc_schedule_is_preserved_for_world_simulation(self):
+        cid = self._character({"schedule": "日常安排"})
+        self.manager.apply_analysis_update(
+            self.world_id, cid,
+            proposed={"schedule": [
+                {"time": "08:30", "location": "餐厅", "activity": "早餐"},
+                {"time": "25:90", "location": "无效地点"},
+                {"time": "13:00", "location": "温室", "activity": "照料植物"},
+                "invalid-entry",
+            ]},
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["schedule"], [
+            {"time": "08:30", "location": "餐厅", "activity": "早餐"},
+            {"time": "13:00", "location": "温室", "activity": "照料植物"},
+        ])
+
     def test_malformed_manual_lock_metadata_does_not_crash_analysis(self):
         cid = self._character({
             "current_location": "厨房",
