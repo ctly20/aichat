@@ -241,7 +241,10 @@ class CharacterManager:
                         ON CONFLICT(world_id,from_character_id,to_character_id,relation_type)
                         DO UPDATE SET description=excluded.description,strength=excluded.strength,status=excluded.status,updated_at=excluded.updated_at""",
                         ("rel_"+uuid.uuid4().hex[:12],world_id,left,right,rel["relation_type"],rel["description"],rel["strength"],rel["status"],rel["source"],now_iso()))
-            # Preserve historical attribution when a duplicate character is merged.\n            c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))\n            c.execute("UPDATE character_relationship_history SET related_character_id=? WHERE world_id=? AND related_character_id=?",(keep_id,world_id,remove_id))\n            c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
+            # Preserve historical attribution when a duplicate character is merged.
+            c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
+            c.execute("UPDATE character_relationship_history SET related_character_id=? WHERE world_id=? AND related_character_id=?",(keep_id,world_id,remove_id))
+            c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
                          description="", strength=0, status="active", source="manual", source_event_ids=None):
