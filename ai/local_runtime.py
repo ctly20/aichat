@@ -180,7 +180,7 @@ class LocalRuntimeManager:
         if runtime_mode == "external":
             if self._health(base):
                 self.server_url = base
-                return base, "已连接玩家手动启动的 llama.cpp 服务"
+                return base, "已连接外部玩家手动启动的 llama.cpp 服务"
             raise RuntimeErrorDetail(f"未检测到外部 llama.cpp 服务：{base}。请先启动 llama-server，或切换为软件自动管理。")
         if not model.is_file() or model.suffix.lower() != ".gguf":
             raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
