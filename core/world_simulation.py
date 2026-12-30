@@ -248,9 +248,12 @@ class WorldSimulation:
                 if not isinstance(entry, dict): continue
                 try:
                     hh, mm = str(entry.get("time", "")).split(":", 1)
-                    at = int(hh) * 60 + int(mm)
+                    hour, minute_value = int(hh), int(mm)
                 except (ValueError, TypeError):
                     continue
+                if not (0 <= hour <= 23 and 0 <= minute_value <= 59):
+                    continue
+                at = hour * 60 + minute_value
                 if at <= minute and at <= 1439:
                     candidates.append((at, entry))
             if not candidates: continue
