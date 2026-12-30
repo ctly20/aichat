@@ -6,17 +6,18 @@ class CharacterManager:
 
     @staticmethod
     def _write_history(conn, world_id, field_name, old_value, new_value,
-                       source="auto", character_id=None, relationship_id=None):
+                       source="auto", character_id=None, relationship_id=None, source_event_ids=None):
         if old_value == new_value:
             return False
         conn.execute(
             """INSERT INTO character_relationship_history
             (history_id,world_id,character_id,relationship_id,field_name,
-             old_value_json,new_value_json,source,created_at)
-            VALUES(?,?,?,?,?,?,?,?,?)""",
+             old_value_json,new_value_json,source,created_at,source_event_ids_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
             ("relhist_" + uuid.uuid4().hex[:12], world_id, character_id,
              relationship_id, field_name, json.dumps(old_value, ensure_ascii=False),
-             json.dumps(new_value, ensure_ascii=False), str(source or "auto"), now_iso()),
+             json.dumps(new_value, ensure_ascii=False), str(source or "auto"), now_iso(),
+             json.dumps(list(source_event_ids or []), ensure_ascii=False)),
         )
         return True
     def create(self, world_id, name, core=None, dynamic=None, confidence=1.0):
@@ -78,7 +79,7 @@ class CharacterManager:
                     state=json.loads(instance["state_json"]); state["active_profile"]=stage
                     c.execute("UPDATE world_plugin_instances SET active_profile=?,state_json=?,updated_at=? WHERE world_id=? AND plugin_id=? AND character_id=?",
                               (stage,json.dumps(state,ensure_ascii=False),now_iso(),world_id,instance["plugin_id"],character_id))
-    def apply_analysis_update(self, world_id, character_id, proposed=None, patch=None):
+    def apply_analysis_update(self, world_id, character_id, proposed=None, patch=None, source_event_ids=None):
         """Apply analyzer-derived dynamic state without overriding manually locked fields."""
         proposed = proposed if isinstance(proposed, dict) else {}
         patch = patch if isinstance(patch, dict) else {}
@@ -164,6 +165,7 @@ class CharacterManager:
                     self._write_history(
                         c, world_id, field_name, old_value, dynamic.get(field_name),
                         source="auto", character_id=character_id,
+                        source_event_ids=source_event_ids,
                     )
                 c.execute(
                     "UPDATE world_characters SET dynamic_json=?,last_seen=? WHERE world_id=? AND character_id=?",
@@ -242,7 +244,7 @@ class CharacterManager:
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
-                         description="", strength=0, status="active", source="manual"):
+                         description="", strength=0, status="active", source="manual", source_event_ids=None):
         relation_type=str(relation_type or "").strip()
         if not relation_type: raise ValueError("关系类型不能为空")
         if from_character_id==to_character_id: raise ValueError("角色不能与自己建立关系")
@@ -277,6 +279,7 @@ class CharacterManager:
                         c, world_id, "relationship_" + field_name,
                         previous[field_name], new_value, source=source,
                         character_id=from_character_id, relationship_id=row["relationship_id"],
+                        source_event_ids=source_event_ids,
                     )
                 return row["relationship_id"]
             rid="rel_"+uuid.uuid4().hex[:12]
@@ -291,6 +294,7 @@ class CharacterManager:
                 self._write_history(
                     c, world_id, "relationship_" + field_name, None, value,
                     source=source, character_id=from_character_id, relationship_id=rid,
+                    source_event_ids=source_event_ids,
                 )
             return rid
 
