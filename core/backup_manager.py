@@ -168,7 +168,7 @@ class BackupManager:
                           (new_message_id,new_id,session_map[row["session_id"]],row["role"],row["content"],row["created_at"]))
             for row in tables.get("world_lore",[]):
                 c.execute("INSERT INTO world_lore(lore_id,world_id,title,content,rule_type,learning_status,word_count,priority,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                          ("lore_import_"+import_tag+"_"+row["lore_id"][-8:],new_id,row["title"],row["content"],row["rule_type"],row["learning_status"],row["word_count"],row["priority"],row["created_at"],row["updated_at"]))
+                          ("lore_import_"+import_tag+"_"+row["lore_id"][-8:],new_id,row["title"],row["content"],row.get("rule_type") if row.get("rule_type") in ("hard","soft") else "soft",row["learning_status"],row["word_count"],row["priority"],row["created_at"],row["updated_at"]))
             for row in tables.get("world_states",[]):
                 c.execute("INSERT OR REPLACE INTO world_states(world_id,state_json,version,updated_at) VALUES(?,?,?,?)",(new_id,row["state_json"],row["version"],row["updated_at"]))
             event_map={}
