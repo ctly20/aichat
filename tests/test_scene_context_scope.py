@@ -96,12 +96,16 @@ class SceneContextScopeTests(unittest.TestCase):
         with self.db.connect() as connection:
             connection.execute(
                 "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
-                ('{"profile_definitions":[]}', plugin_id),
+                ('{"character_name":"当前在场角色","profile_definitions":[]}', plugin_id),
             )
             connection.execute(
                 "UPDATE world_characters SET dynamic_json=? WHERE world_id=? AND character_id=?",
                 ('{"current_personality_stage":{"invalid":"object"}}', self.world_id, self.a),
             )
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "大厅", "scene_location": "大厅",
+            "scene_participant_ids": [self.a],
+        })
         packet = ContextBuilder(self.db).build(
             self.world_id, 8192, 1024, memory_query="无关内容"
         )
