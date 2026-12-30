@@ -125,6 +125,15 @@ class BackupManager:
         def reject_constant(value):
             raise ValueError(f"非标准 JSON 数值：{value}")
 
+        def finite_tree(value):
+            if isinstance(value, float):
+                return math.isfinite(value)
+            if isinstance(value, dict):
+                return all(finite_tree(key) and finite_tree(item) for key, item in value.items())
+            if isinstance(value, list):
+                return all(finite_tree(item) for item in value)
+            return True
+
         def check(rows, fields, table_name, optional_fields=()):
             for index, row in enumerate(rows):
                 if not isinstance(row, dict):
@@ -139,6 +148,8 @@ class BackupManager:
                         raise ValueError(
                             f"导入数据无效：{table_name}.{field} 不是有效 JSON"
                         ) from exc
+                    if not finite_tree(value):
+                        raise ValueError(f"导入数据无效：{table_name}.{field} 包含超出范围的数字")
                     if not isinstance(value, expected):
                         expected_name = "对象" if expected is dict else "数组" if expected is list else "JSON 值"
                         raise ValueError(
