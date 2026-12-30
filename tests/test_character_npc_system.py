@@ -223,6 +223,48 @@ class CharacterNPCSystemTests(unittest.TestCase):
         reloaded = self.manager.list_world(self.world_id)[0]
         self.assertEqual(reloaded["dynamic"]["affection"], 76)
 
+    def test_merge_preserves_npc_manual_locks_and_ignores_malformed_lock_metadata(self):
+        keep = self.manager.create(
+            self.world_id, "艾琳",
+            {"name": "艾琳"},
+            {"goals": ["守护家人"], "_npc_manual_fields": ["goals"]},
+        )
+        duplicate = self.manager.create(
+            self.world_id, "艾琳（重复）",
+            {"name": "艾琳（重复）"},
+            {
+                "current_intention": "守住地下室入口",
+                "_npc_manual_fields": ["current_intention"],
+                "_manual_fields": [{"malformed": "metadata"}],
+            },
+        )
+
+        self.manager.merge(self.world_id, keep, duplicate)
+        merged = next(
+            item for item in self.manager.list_world(self.world_id)
+            if item["character_id"] == keep
+        )
+        self.assertEqual(
+            merged["dynamic"]["current_intention"], "守住地下室入口"
+        )
+        self.assertEqual(
+            set(merged["dynamic"]["_npc_manual_fields"]),
+            {"goals", "current_intention"},
+        )
+
+        changed = NPCDirector(self.db).apply_updates(
+            self.world_id,
+            [{"name": "艾琳", "current_intention": "离开地下室"}],
+        )
+        self.assertEqual(changed, 0)
+        reloaded = next(
+            item for item in self.manager.list_world(self.world_id)
+            if item["character_id"] == keep
+        )
+        self.assertEqual(
+            reloaded["dynamic"]["current_intention"], "守住地下室入口"
+        )
+
     def test_merge_preserves_relationships(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         duplicate = self.manager.create(self.world_id, "艾琳（重复）", {"name": "艾琳（重复）"})
