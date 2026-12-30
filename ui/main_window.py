@@ -132,13 +132,16 @@ class MainWindow(QMainWindow):
         self.settings_btn.setEnabled(False)
         runtime_port = 9931
         if runtime_mode == "external":
-            parsed_base = urlparse(str(config.get("base_url", "")))
-            if parsed_base.port:
-                runtime_port = parsed_base.port
-            elif parsed_base.scheme == "https":
-                runtime_port = 443
-            elif parsed_base.scheme == "http":
-                runtime_port = 80
+            try:
+                parsed_base = urlparse(str(config.get("base_url", "")))
+                if parsed_base.port:
+                    runtime_port = parsed_base.port
+                elif parsed_base.scheme == "https":
+                    runtime_port = 443
+                elif parsed_base.scheme == "http":
+                    runtime_port = 80
+            except ValueError:
+                runtime_port = 9931
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
             config.get("context_window", 8192), runtime_port, runtime_mode, executable_path
