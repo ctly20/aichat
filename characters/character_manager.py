@@ -1,8 +1,25 @@
-import json, uuid
+import json, uuid, math
 from core.database import now_iso
 
 class CharacterManager:
     def __init__(self, db): self.db=db
+
+    @staticmethod
+    def _decode_json_object(value):
+        try:
+            decoded = json.loads(value or "{}") if isinstance(value, str) else value
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+
+    @staticmethod
+    def _decode_json_value(value, default=None):
+        try:
+            return json.loads(value) if isinstance(value, str) else value
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return default
+
+
 
     @staticmethod
     def _write_history(conn, world_id, field_name, old_value, new_value,
@@ -33,14 +50,25 @@ class CharacterManager:
         if not include_ignored: sql+=" AND wc.ignored=0"
         sql+=" ORDER BY wc.last_seen DESC"
         with self.db.connect() as c: rows=c.execute(sql,args).fetchall()
-        return [{**dict(r),"canonical_name":json.loads(r["core_json"]).get("name",r["canonical_name"]),"core":json.loads(r["core_json"]),"dynamic":json.loads(r["dynamic_json"])} for r in rows]
+        result = []
+        for row in rows:
+            core = self._decode_json_object(row["core_json"])
+            dynamic = self._decode_json_object(row["dynamic_json"])
+            name = core.get("name")
+            if not isinstance(name, str) or not name.strip():
+                name = row["canonical_name"]
+            result.append({
+                **dict(row), "canonical_name": name,
+                "core": core, "dynamic": dynamic,
+            })
+        return result
     def update_core(self, world_id, character_id, core, source="manual"):
         with self.db.connect() as c:
             valid=c.execute("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?",(world_id,character_id)).fetchone()
             if not valid: raise ValueError("当前世界不存在该角色")
             core=dict(core)
             current=c.execute("SELECT core_json FROM world_characters WHERE world_id=? AND character_id=?",(world_id,character_id)).fetchone()
-            old_core=json.loads(current["core_json"]) if current else {}
+            old_core=self._decode_json_object(current["core_json"]) if current else {}
             old_priority=old_core.get("source_priority","auto")
             if source=="manual": core["source_priority"]="manual"
             elif source=="plugin" and old_priority!="manual": core["source_priority"]="plugin"
@@ -50,7 +78,7 @@ class CharacterManager:
         with self.db.connect() as c:
             row=c.execute("SELECT core_json FROM world_characters WHERE world_id=? AND character_id=?",(world_id,character_id)).fetchone()
             if not row: raise ValueError("当前世界不存在该角色")
-            core=json.loads(row["core_json"])
+            core=self._decode_json_object(row["core_json"])
             c.execute("UPDATE characters SET canonical_name=?,core_json=?,core_version=core_version+1,updated_at=? WHERE character_id=?",
                       (core.get("name") or "未命名角色",json.dumps(core,ensure_ascii=False),now_iso(),character_id))
     def update_dynamic(self, world_id, character_id, dynamic, touch_seen=True):
@@ -61,7 +89,7 @@ class CharacterManager:
             ).fetchone()
             if not current_row:
                 raise ValueError("当前世界不存在该角色")
-            previous = json.loads(current_row["dynamic_json"] or "{}")
+            previous = self._decode_json_object(current_row["dynamic_json"])
             for field_name in ("affection", "opinion_of_player", "relationship_progress"):
                 self._write_history(
                     c, world_id, field_name, previous.get(field_name),
@@ -76,7 +104,7 @@ class CharacterManager:
             if stage:
                 instances=c.execute("SELECT plugin_id,state_json FROM world_plugin_instances WHERE world_id=? AND character_id=?",(world_id,character_id)).fetchall()
                 for instance in instances:
-                    state=json.loads(instance["state_json"]); state["active_profile"]=stage
+                    state=self._decode_json_object(instance["state_json"]); state["active_profile"]=stage
                     c.execute("UPDATE world_plugin_instances SET active_profile=?,state_json=?,updated_at=? WHERE world_id=? AND plugin_id=? AND character_id=?",
                               (stage,json.dumps(state,ensure_ascii=False),now_iso(),world_id,instance["plugin_id"],character_id))
     def apply_analysis_update(self, world_id, character_id, proposed=None, patch=None, source_event_ids=None):
@@ -96,7 +124,7 @@ class CharacterManager:
             ).fetchone()
             if not row:
                 raise ValueError("当前世界不存在该角色")
-            dynamic = json.loads(row["dynamic_json"] or "{}")
+            dynamic = self._decode_json_object(row["dynamic_json"])
             previous_relationship_state = {
                 key: dynamic.get(key)
                 for key in ("affection", "opinion_of_player", "relationship_progress")
@@ -158,6 +186,7 @@ class CharacterManager:
                 "affection" not in locked
                 and isinstance(delta, (int, float))
                 and not isinstance(delta, bool)
+                and (not isinstance(delta, float) or math.isfinite(delta))
             ):
                 try:
                     current = int(dynamic.get("affection", 0) or 0)
@@ -204,7 +233,7 @@ class CharacterManager:
                         (world_id, character_id),
                     ).fetchall()
                     for instance in instances:
-                        state = json.loads(instance["state_json"] or "{}")
+                        state = self._decode_json_object(instance["state_json"])
                         state["active_profile"] = stage
                         c.execute(
                             "UPDATE world_plugin_instances SET active_profile=?,state_json=?,updated_at=? "
@@ -229,13 +258,13 @@ class CharacterManager:
             keep=c.execute("SELECT core_json,dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",(world_id,keep_id)).fetchone()
             remove=c.execute("SELECT core_json,dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id)).fetchone()
             if not keep or not remove: raise ValueError("合并角色必须同时存在于当前世界")
-            keep_core=json.loads(keep["core_json"]); remove_core=json.loads(remove["core_json"])
+            keep_core=self._decode_json_object(keep["core_json"]); remove_core=self._decode_json_object(remove["core_json"])
             for key,value in remove_core.items():
                 if keep_core.get(key) in (None,"","未知",[]): keep_core[key]=value
             priority={"auto":1,"plugin":2,"manual":3}
             if priority.get(remove_core.get("source_priority","auto"),1)>priority.get(keep_core.get("source_priority","auto"),1):
                 keep_core["source_priority"]=remove_core.get("source_priority","auto")
-            keep_dynamic=json.loads(keep["dynamic_json"]); remove_dynamic=json.loads(remove["dynamic_json"])
+            keep_dynamic=self._decode_json_object(keep["dynamic_json"]); remove_dynamic=self._decode_json_object(remove["dynamic_json"])
             keep_locks=set(keep_dynamic.get("_manual_fields",[])); remove_locks=set(remove_dynamic.get("_manual_fields",[]))
             for key,value in remove_dynamic.items():
                 if key not in ("_manual_fields","manual_experiences","recent_experiences","inventory","injuries") and key in remove_locks and key not in keep_locks:
@@ -276,6 +305,13 @@ class CharacterManager:
                 (world_id, remove_id, remove_id),
             ).fetchall()
             awareness_rank = {"unknown": 0, "heard_of": 1, "met": 2, "acquainted": 3}
+            def claim_score(claim):
+                try:
+                    value = float(claim.get("confidence", 0) or 0)
+                    return value if math.isfinite(value) else 0.0
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    return 0.0
+
             def merge_claim_json(left_raw, right_raw):
                 try: left_values = json.loads(left_raw or "[]")
                 except (TypeError, ValueError): left_values = []
@@ -288,7 +324,7 @@ class CharacterManager:
                         if content and (
                             content not in merged
                             or claim.get("status") == "corrected"
-                            or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)
+                            or claim_score(claim) >= claim_score(merged[content])
                         ):
                             merged[content] = claim
                 return list(merged.values())[-12:]
@@ -308,15 +344,19 @@ class CharacterManager:
                     (world_id, new_observer, new_target),
                 ).fetchone()
                 if existing:
-                    old_rank = awareness_rank.get(cognition["awareness"], 0)
-                    new_rank = awareness_rank.get(existing["awareness"], 0)
-                    awareness = cognition["awareness"] if old_rank > new_rank else existing["awareness"]
+                    old_awareness = cognition["awareness"] if isinstance(cognition["awareness"], str) and cognition["awareness"] in awareness_rank else "unknown"
+                    new_awareness = existing["awareness"] if isinstance(existing["awareness"], str) and existing["awareness"] in awareness_rank else "unknown"
+                    old_rank = awareness_rank.get(old_awareness, 0)
+                    new_rank = awareness_rank.get(new_awareness, 0)
+                    awareness = old_awareness if old_rank > new_rank else new_awareness
                     try:
                         old_events = json.loads(cognition["source_event_ids_json"] or "[]")
                     except (TypeError, ValueError): old_events = []
                     try:
                         new_events = json.loads(existing["source_event_ids_json"] or "[]")
                     except (TypeError, ValueError): new_events = []
+                    if not isinstance(old_events, list): old_events = []
+                    if not isinstance(new_events, list): new_events = []
                     event_ids = list(dict.fromkeys(
                         [x for x in new_events + old_events if isinstance(x, str) and x]
                     ))[-30:]
@@ -329,7 +369,8 @@ class CharacterManager:
                             awareness, existing["impression"] or cognition["impression"],
                             json.dumps(merge_claim_json(existing["facts_json"], cognition["facts_json"]), ensure_ascii=False),
                             json.dumps(merge_claim_json(existing["beliefs_json"], cognition["beliefs_json"]), ensure_ascii=False),
-                            source, max(float(existing["confidence"] or 0), float(cognition["confidence"] or 0)),
+                            source, max(claim_score({"confidence": existing["confidence"]}),
+                                        claim_score({"confidence": cognition["confidence"]})),
                             json.dumps(event_ids, ensure_ascii=False), now_iso(),
                             world_id, new_observer, new_target,
                         ),
@@ -350,7 +391,7 @@ class CharacterManager:
             ).fetchone()
             if state_row:
                 try:
-                    state_data = json.loads(state_row["state_json"] or "{}")
+                    state_data = self._decode_json_object(state_row["state_json"])
                 except (TypeError, ValueError, json.JSONDecodeError):
                     state_data = {}
                 participants = state_data.get("scene_participant_ids", [])
@@ -368,11 +409,30 @@ class CharacterManager:
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
                          description="", strength=0, status="active", source="manual", source_event_ids=None):
-        relation_type=str(relation_type or "").strip()
-        if not relation_type: raise ValueError("关系类型不能为空")
+        if not isinstance(relation_type, str) or not relation_type.strip():
+            raise ValueError("关系类型不能为空")
+        relation_type = relation_type.strip()[:80]
         if from_character_id==to_character_id: raise ValueError("角色不能与自己建立关系")
-        try: strength=max(-100,min(100,int(strength)))
-        except (TypeError,ValueError): raise ValueError("关系强度必须为 -100 到 100 的整数")
+        try:
+            if isinstance(strength, bool):
+                raise ValueError
+            numeric_strength = float(strength)
+            if not math.isfinite(numeric_strength):
+                raise ValueError
+            strength = max(-100, min(100, int(numeric_strength)))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("关系强度必须为 -100 到 100 的有限数值")
+        description = description.strip()[:1000] if isinstance(description, str) else ""
+        status = status.strip()[:40] if isinstance(status, str) and status.strip() else "active"
+        if source not in ("manual", "auto", "plugin"):
+            raise ValueError("关系来源无效")
+        if source_event_ids is not None:
+            if not isinstance(source_event_ids, (list, tuple, set)):
+                raise ValueError("来源事件 ID 必须是数组")
+            source_event_ids = [
+                value for value in source_event_ids
+                if isinstance(value, str) and value
+            ][:100]
         now=now_iso()
         with self.db.connect() as c:
             valid=c.execute("""SELECT COUNT(*) n FROM world_characters
@@ -469,9 +529,10 @@ class CharacterManager:
         with self.db.connect() as c:
             rows = [dict(row) for row in c.execute(sql, args).fetchall()]
         for row in rows:
-            row["old_value"] = json.loads(row.pop("old_value_json"))
-            row["new_value"] = json.loads(row.pop("new_value_json"))
-            row["source_event_ids"] = json.loads(row.pop("source_event_ids_json") or "[]")
+            row["old_value"] = self._decode_json_value(row.pop("old_value_json"))
+            row["new_value"] = self._decode_json_value(row.pop("new_value_json"))
+            source_ids = self._decode_json_value(row.pop("source_event_ids_json") or "[]", [])
+            row["source_event_ids"] = source_ids if isinstance(source_ids, list) else []
         return rows
 
     @staticmethod
@@ -611,8 +672,12 @@ class CharacterManager:
                         if item_source not in allowed_sources:
                             item_source = default_source
                         try:
-                            item_confidence = max(0.0, min(1.0, float(value.get("confidence", 0.5))))
-                        except (TypeError, ValueError):
+                            parsed_confidence = float(value.get("confidence", 0.5))
+                            item_confidence = (
+                                max(0.0, min(1.0, parsed_confidence))
+                                if math.isfinite(parsed_confidence) else 0.5
+                            )
+                        except (TypeError, ValueError, OverflowError):
                             item_confidence = 0.5
                         status = value.get("status", "current")
                         if status not in ("current", "corrected", "unverified"):
@@ -626,7 +691,13 @@ class CharacterManager:
                         "content": content, "source": item_source,
                         "confidence": item_confidence, "status": status,
                     }
-                    if existing is None or status == "corrected" or item_confidence >= float(existing.get("confidence", 0.0)):
+                    try:
+                        existing_confidence = float(existing.get("confidence", 0.0)) if existing else 0.0
+                        if not math.isfinite(existing_confidence):
+                            existing_confidence = 0.0
+                    except (TypeError, ValueError, OverflowError):
+                        existing_confidence = 0.0
+                    if existing is None or status == "corrected" or item_confidence >= existing_confidence:
                         merged[content] = candidate
                 return list(merged.values())[-max_items:]
 
@@ -640,8 +711,12 @@ class CharacterManager:
             belief_rows = normalize_claims(belief_values, "inference")
             next_impression = previous.get("impression", "") if impression is None else str(impression).strip()[:500]
             try:
-                next_confidence = max(0.0, min(1.0, float(confidence)))
-            except (TypeError, ValueError):
+                parsed_confidence = float(confidence)
+                next_confidence = (
+                    max(0.0, min(1.0, parsed_confidence))
+                    if math.isfinite(parsed_confidence) else 0.0
+                )
+            except (TypeError, ValueError, OverflowError):
                 next_confidence = 0.0
             event_ids = self._decode_json_list(previous.get("source_event_ids_json"))
             for event_id in (source_event_ids or []):
@@ -671,17 +746,44 @@ class CharacterManager:
     def update_npc_profile(self, world_id, character_id, fields, source="manual"):
         allowed={"goals","motivations","secrets","knowledge","behavior_rules","current_intention",
                  "autonomy_enabled","schedule","faction","trust_level","current_location","current_state"}
+        if not isinstance(fields, dict):
+            raise ValueError("NPC 动态更新必须是对象")
         with self.db.connect() as c:
             row=c.execute("SELECT core_json,dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
                           (world_id,character_id)).fetchone()
             if not row: raise ValueError("当前世界不存在该角色")
-            core=json.loads(row["core_json"]); dynamic=json.loads(row["dynamic_json"])
+            core=self._decode_json_object(row["core_json"]); dynamic=self._decode_json_object(row["dynamic_json"])
+            dynamic_locks = set()
+            for lock_field in ("_manual_fields", "_npc_manual_fields"):
+                values = dynamic.get(lock_field, [])
+                if isinstance(values, (list, tuple, set)):
+                    dynamic_locks.update(value for value in values if isinstance(value, str))
+            core_fields = {"motivations","secrets","behavior_rules","faction"}
+            core_priority = core.get("source_priority", "auto")
             for key,value in fields.items():
                 if key not in allowed: continue
-                target=core if key in {"motivations","secrets","behavior_rules","faction"} else dynamic
-                target[key]=value
+                if key in core_fields:
+                    if source == "auto" and core_priority in ("manual", "plugin"):
+                        continue
+                    if source == "plugin" and core_priority == "manual":
+                        continue
+                    core[key]=value
+                    if source in ("manual", "plugin"):
+                        core_priority = source
+                        core["source_priority"] = source
+                else:
+                    if source != "manual" and key in dynamic_locks:
+                        continue
+                    dynamic[key]=value
             if source=="manual":
-                dynamic["_npc_manual_fields"]=sorted(set(dynamic.get("_npc_manual_fields",[])) |
-                    {k for k in fields if k in allowed and k not in {"motivations","secrets","behavior_rules","faction"}})
+                existing_locks = dynamic.get("_npc_manual_fields", [])
+                if not isinstance(existing_locks, (list, tuple, set)):
+                    existing_locks = []
+                locks = {value for value in existing_locks if isinstance(value, str)}
+                locks.update(
+                    key for key in fields
+                    if key in allowed and key not in core_fields
+                )
+                dynamic["_npc_manual_fields"] = sorted(locks)
             c.execute("UPDATE world_characters SET core_json=?,dynamic_json=? WHERE world_id=? AND character_id=?",
                       (json.dumps(core,ensure_ascii=False),json.dumps(dynamic,ensure_ascii=False),world_id,character_id))

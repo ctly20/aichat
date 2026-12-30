@@ -39,6 +39,19 @@ PRESETS = {
 }
 
 
+def validate_local_model_selection(model_id, selected_model_path, runtime_mode):
+    """Return a safe GGUF path, clearing stale paths for external/no-file configs."""
+    if runtime_mode == "external" or not selected_model_path:
+        return ""
+    path = Path(selected_model_path).expanduser()
+    if not path.is_file() or path.suffix.casefold() != ".gguf":
+        raise ValueError("所选 GGUF 文件已不存在或格式无效，请重新选择模型文件。")
+    expected = Path(str(model_id or "")).stem.casefold()
+    if expected and path.stem.casefold() != expected:
+        raise ValueError("模型 ID 与所选 GGUF 文件名不一致，请重新选择文件或恢复对应模型 ID。")
+    return str(path.resolve())
+
+
 def parse_imported_model_configs(data, local_only=False):
     """Validate an entire model-config import before any records are persisted."""
     if isinstance(data, dict):
@@ -112,6 +125,14 @@ def parse_imported_model_configs(data, local_only=False):
             raise ValueError(f"第 {index + 1} 条模型配置的系统提示词必须是文本")
         parsed.append((cfg, api_key))
     return parsed
+
+def validate_model_base_url(value):
+    base_url = str(value or "").strip()
+    if not base_url:
+        raise ValueError("Base URL 不能为空")
+    OpenAICompatibleClient(base_url, "")
+    return base_url.rstrip("/")
+
 
 class TestWorker(QThread):
     finished_text = Signal(str)
@@ -327,27 +348,30 @@ class ModelDialog(QDialog):
     def _values(self):
         if not self.name.text().strip() or not self.base.text().strip() or not self.model.text().strip():
             raise ValueError("显示名称、Base URL 和模型 ID 均为必填项")
+        base_url = validate_model_base_url(self.base.text())
         if self.maxout.value()>=self.context.value(): raise ValueError("最大输出长度必须小于上下文窗口")
         return {"model_config_id":self.current_id,"display_name":self.name.text().strip(),
-            "provider":self.provider.currentData(),"base_url":self.base.text().strip(),"model_id":self.model.text().strip(),
+            "provider":self.provider.currentData(),"base_url":base_url,"model_id":self.model.text().strip(),
             "enabled":self.enabled.isChecked(),"is_default":self.default.isChecked(),
             "temperature":self.temp.value(),"max_output_tokens":self.maxout.value(),
             "context_window":self.context.value(),"system_prompt":self.prompt.toPlainText()}
 
     def save(self):
         try:
-            cfg=self._values(); mid=self.db.save_model_config(cfg)
+            cfg=self._values()
+            runtime_mode = self.runtime_mode.currentData()
+            saved_model_path = ""
+            if self.provider.currentData() == "local_llama_cpp":
+                saved_model_path = validate_local_model_selection(
+                    cfg["model_id"], self.selected_model_path, runtime_mode
+                )
+            mid=self.db.save_model_config(cfg)
             if self.key.text().strip(): self.secret_store.set_secret(mid,self.key.text().strip())
             self.current_id=mid
             if self.provider.currentData()=='local_llama_cpp':
-                self.db.set_setting("llama_runtime_mode_"+mid,self.runtime_mode.currentData())
+                self.db.set_setting("llama_runtime_mode_"+mid,runtime_mode)
                 self.db.set_setting("llama_runtime_executable_"+mid,self.runtime_executable.text().strip())
-                if self.selected_model_path:
-                    self.db.set_setting('local_model_path_'+mid,self.selected_model_path)
-            elif self.provider.currentData()=='local_llama_cpp':
-                self.db.set_setting('local_model_path_'+mid,'')
-            else:
-                self.db.set_setting('local_model_path_'+mid,'')
+            self.db.set_setting('local_model_path_'+mid,saved_model_path)
             if cfg["is_default"]:
                 self.db.set_setting("selected_model_id",mid)
             self.key.clear(); self.refresh(mid); self.on_runtime_mode_changed(self.runtime_mode.currentIndex())

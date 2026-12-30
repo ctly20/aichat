@@ -87,6 +87,24 @@ class APIClientStabilityTests(unittest.TestCase):
             with self.assertRaisesRegex(APIError, "HTTP 404"):
                 self.client().chat("demo", [{"role": "user", "content": "hi"}])
 
+    def test_rejects_non_finite_timeout_and_unsafe_base_urls(self):
+        with self.assertRaisesRegex(ValueError, "正数"):
+            OpenAICompatibleClient("http://localhost:9931", "", timeout=float("nan"))
+        for url in (
+            "http://localhost:9931/v1?token=secret",
+            "http://user:password@localhost:9931/v1",
+            "http://localhost:99999/v1",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    OpenAICompatibleClient(url, "")
+
+    def test_rejects_malformed_chat_message_entries(self):
+        with self.assertRaisesRegex(ValueError, "消息必须是"):
+            self.client().chat("demo", ["not-an-object"])
+        with self.assertRaisesRegex(ValueError, "消息必须是"):
+            self.client().chat("demo", [{"role": "unknown", "content": "hi"}])
+
     def test_timeout_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "正数"):
             OpenAICompatibleClient("http://localhost:9931", "", timeout=0)

@@ -57,8 +57,38 @@ class LoreDialog(QDialog):
         if not model: QMessageBox.information(self,"尚未配置模型","请先在模型管理中配置 API。"); return
         key=SecretStore().get_secret(model["model_config_id"]) or ""
         self.assist_button=None
-        self.worker=LoreDraftWorker(OpenAICompatibleClient(model["base_url"],key),model,topic,self.rule.currentData())
-        self.worker.done.connect(self.content.setPlainText); self.worker.failed.connect(lambda e:QMessageBox.warning(self,"创作失败",e)); self.worker.start()
+        worker = getattr(self, "worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        try:
+            client = OpenAICompatibleClient(model["base_url"], key)
+        except Exception as exc:
+            QMessageBox.warning(self, "模型配置无效", str(exc))
+            return
+        self.assist_button.setEnabled(False)
+        self.assist_button.setText("正在创作…")
+        try:
+            worker = LoreDraftWorker(client, model, topic, self.rule.currentData())
+            worker.done.connect(self.on_assist_done)
+            worker.failed.connect(self.on_assist_failed)
+            worker.finished.connect(self._finish_assist)
+            self.worker = worker
+            worker.start()
+        except Exception as exc:
+            self.worker = None
+            self._finish_assist()
+            QMessageBox.warning(self, "创作失败", f"无法启动 AI 创作任务：{exc}")
+
+    def _finish_assist(self):
+        self.worker = None
+        self.assist_button.setEnabled(True)
+        self.assist_button.setText("AI 辅助创作")
+
+    def on_assist_done(self, result):
+        self.content.setPlainText(result)
+
+    def on_assist_failed(self, error):
+        QMessageBox.warning(self, "创作失败", error)
     def import_file(self):
         path,_=QFileDialog.getOpenFileName(self,"导入世界观","","文本文件 (*.txt *.md)")
         if path:

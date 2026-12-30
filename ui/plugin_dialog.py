@@ -30,10 +30,15 @@ class PluginTestDialog(QDialog):
         selected_id=self.db.get_setting("selected_model_id")
         model=next((m for m in models if m["model_config_id"]==selected_id),None) or next((m for m in models if m["is_default"]),models[0] if models else None)
         if not model: QMessageBox.information(self,"尚未配置模型","请先配置 API 模型。"); return
-        key=SecretStore().get_secret(model["model_config_id"]) or ""
+        try:
+            key=SecretStore().get_secret(model["model_config_id"]) or ""
+            client=OpenAICompatibleClient(model["base_url"],key)
+        except Exception as exc:
+            QMessageBox.warning(self,"模型配置无效",str(exc))
+            return
         self.output.append("你："+prompt); self.input.clear(); self.send_btn.setEnabled(False)
         self.history.append({"role":"user","content":prompt})
-        self.worker=PluginTestWorker(OpenAICompatibleClient(model["base_url"],key),model,self.card,list(self.history))
+        self.worker=PluginTestWorker(client,model,self.card,list(self.history))
         self.worker.done.connect(self.on_done); self.worker.failed.connect(self.on_failed); self.worker.start()
     def on_done(self,text):
         self.output.append("人物卡测试："+text); self.history.append({"role":"assistant","content":text}); self.send_btn.setEnabled(True)

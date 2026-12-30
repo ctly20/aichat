@@ -24,6 +24,39 @@ class LongTermMemoryTests(unittest.TestCase):
         self.assertEqual(item["importance"], 9)
         self.assertTrue(item["pinned"])
 
+    def test_deduplication_merges_new_tags_and_source_provenance(self):
+        first = self.memory.add(
+            self.world_id, "同一事件", "主角发现旧钥匙。",
+            tags=["地下室"], source_message_ids=["message-1"], source_event_ids=["event-1"],
+        )
+        second = self.memory.add(
+            self.world_id, "同一事件", "主角发现旧钥匙。",
+            tags=["钥匙"], source_message_ids=["message-2"], source_event_ids=["event-2"],
+        )
+        self.assertEqual(first, second)
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["tags"], ["地下室", "钥匙"])
+        self.assertEqual(item["source_message_ids"], ["message-1", "message-2"])
+        self.assertEqual(item["source_event_ids"], ["event-1", "event-2"])
+
+    def test_memory_list_fields_reject_non_arrays(self):
+        with self.assertRaisesRegex(ValueError, "记忆标签"):
+            self.memory.add(self.world_id, "错误标签", "内容", tags="父亲")
+        with self.assertRaisesRegex(ValueError, "来源消息"):
+            self.memory.add(self.world_id, "错误来源", "内容", source_message_ids="message-id")
+
+    def test_malformed_persisted_memory_lists_do_not_crash_listing(self):
+        memory_id = self.memory.add(self.world_id, "损坏标签", "仍可读取正文")
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE memory_entries SET tags_json=?,source_message_ids=? "
+                "WHERE world_id=? AND memory_id=?",
+                ("{broken", "{}", self.world_id, memory_id),
+            )
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["tags"], [])
+        self.assertEqual(item["source_message_ids"], [])
+
     def test_world_isolation(self):
         self.memory.add(self.world_id, "秘密", "阁楼藏着一封信。", "secret", 8)
         self.assertEqual(self.memory.list(self.other_world), [])
@@ -56,6 +89,25 @@ class LongTermMemoryTests(unittest.TestCase):
                                               self.world_id, "主角与父亲达成约定")
         self.assertEqual(len(saved), 1)
         self.assertEqual(self.memory.list(self.world_id)[0]["title"], "保护承诺")
+
+    def test_extraction_ignores_malformed_tag_and_pin_types(self):
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps({"memories": [{
+                    "category": {"invalid": "category"}, "title": "异常标签",
+                    "content": "本轮发生了值得记住的事情。",
+                    "importance": 5, "tags": "not-an-array", "pinned": "false",
+                }]}, ensure_ascii=False)
+
+        saved = self.memory.extract_from_turn(
+            FakeAPI(), {"model_id": "fake", "max_output_tokens": 2048},
+            self.world_id, "主角经历了一件事。",
+        )
+        self.assertEqual(len(saved), 1)
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["tags"], [])
+        self.assertEqual(item["category"], "event")
+        self.assertFalse(item["pinned"])
 
     def test_extracted_memories_keep_source_event_links(self):
         class FakeAPI:

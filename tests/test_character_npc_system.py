@@ -32,6 +32,53 @@ class CharacterNPCSystemTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.manager.set_relationship(other, a, b, "朋友")
 
+    def test_character_merge_survives_nonfinite_cognition_confidence(self):
+        keep = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        remove = self.manager.create(self.world_id, "艾琳重复", {"name": "艾琳重复"})
+        target = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.update_character_cognition(
+            self.world_id, keep, target, awareness="met",
+            known_facts=["在大厅见过"], confidence=0.7,
+        )
+        self.manager.update_character_cognition(
+            self.world_id, remove, target, awareness="acquainted",
+            known_facts=["一起调查过"], confidence=0.8,
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE character_cognition SET facts_json=? "
+                "WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                ('[{"content":"异常置信度","confidence":Infinity}]',
+                 self.world_id, remove, target),
+            )
+        self.manager.merge(self.world_id, keep, remove)
+        records = self.manager.list_cognition_records(self.world_id)
+        merged = next(
+            row for row in records
+            if row["observer_character_id"] == keep and row["target_character_id"] == target
+        )
+        self.assertTrue(any(item["content"] == "异常置信度" for item in merged["known_facts"]))
+
+    def test_npc_cognition_rejects_nonfinite_confidence_values(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.update_character_cognition(
+            self.world_id, a, b, awareness="met",
+            known_facts=[{"content": "在大厅见过", "confidence": float("inf")}],
+            confidence=float("inf"),
+        )
+        record = self.manager.list_cognition_records(self.world_id)[0]
+        self.assertEqual(record["confidence"], 0.0)
+        self.assertEqual(record["known_facts"][0]["confidence"], 0.5)
+
+    def test_relationship_strength_rejects_nonfinite_and_boolean_values(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        for value in (float("inf"), float("nan"), True):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "关系强度"):
+                    self.manager.set_relationship(self.world_id, a, b, "认识", strength=value)
+
     def test_auto_relationship_update_cannot_override_manual_relation(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
@@ -77,6 +124,71 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_auto_npc_updates_respect_manual_core_and_dynamic_priority(self):
+        cid = self.manager.create(
+            self.world_id, "管家",
+            {"name": "管家", "source_priority": "manual", "motivations": ["保护家庭"]},
+            {"current_location": "地下室", "_manual_fields": ["current_location"]},
+        )
+        self.manager.update_npc_profile(
+            self.world_id, cid,
+            {"motivations": ["AI 改写动机"], "current_location": "花园",
+             "current_intention": "检查门锁"},
+            source="auto",
+        )
+        item = next(x for x in self.manager.list_world(self.world_id) if x["character_id"] == cid)
+        self.assertEqual(item["core"]["motivations"], ["保护家庭"])
+        self.assertEqual(item["dynamic"]["current_location"], "地下室")
+        self.assertEqual(item["dynamic"]["current_intention"], "检查门锁")
+
+    def test_manual_npc_update_recovers_from_malformed_lock_metadata(self):
+        cid = self.manager.create(
+            self.world_id, "女仆", {"name": "女仆"},
+            {"_npc_manual_fields": [{"invalid": "lock"}]},
+        )
+        self.manager.update_npc_profile(
+            self.world_id, cid, {"current_intention": "整理书房"}, source="manual"
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["current_intention"], "整理书房")
+        self.assertIn("current_intention", dynamic["_npc_manual_fields"])
+
+    def test_npc_context_handles_nonfinite_cognition_claim_confidence(self):
+        observer = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        target = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.update_character_cognition(
+            self.world_id, observer, target, awareness="met",
+            known_facts=["在大厅见过"],
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE character_cognition SET facts_json=? "
+                "WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                ('[{"content":"在大厅见过","confidence":Infinity}]',
+                 self.world_id, observer, target),
+            )
+        context = NPCDirector(self.db).build_context(self.world_id)
+        erin = next(item for item in context["npc_cognition"] if item["observer"] == "艾琳")
+        self.assertIn("可信度0%", erin["knows_about"][0]["known_facts"][0])
+
+    def test_npc_director_keeps_structured_schedule_as_list(self):
+        self.manager.create(
+            self.world_id, "管家", {"name": "管家"},
+            {"schedule": "原始日程"},
+        )
+        changed = NPCDirector(self.db).apply_updates(self.world_id, [{
+            "name": "管家",
+            "schedule": [
+                {"time": "07:30", "location": "厨房", "activity": "准备早餐"},
+                {"time": "invalid", "location": "错误"},
+            ],
+        }])
+        self.assertEqual(changed, 1)
+        item = self.manager.list_world(self.world_id)[0]
+        self.assertEqual(item["dynamic"]["schedule"], [
+            {"time": "07:30", "location": "厨房", "activity": "准备早餐"}
+        ])
+
     def test_affection_is_persisted_in_world_character_dynamic_data(self):
         cid = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, {"affection": 12})
         item = self.manager.list_world(self.world_id)[0]
@@ -96,6 +208,31 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(len(rels), 1)
         self.assertEqual(rels[0]["from_character_id"], a)
         self.assertEqual(rels[0]["to_character_id"], b)
+
+    def test_plugin_card_rejects_invalid_profile_definition_types(self):
+        from plugins.plugin_manager import PluginManager
+        manager = PluginManager(self.db)
+        with self.assertRaisesRegex(ValueError, "字符串键值"):
+            manager.create_character_card(
+                "测试人物卡",
+                {"character_name": "测试人物卡", "personality_profiles": ["默认"],
+                 "profile_definitions": {"默认": {"not": "text"}}},
+            )
+
+    def test_malformed_legacy_plugin_card_cannot_be_installed(self):
+        from plugins.plugin_manager import PluginManager
+        manager = PluginManager(self.db)
+        plugin_id = manager.create_character_card(
+            "测试人物卡",
+            {"character_name": "测试人物卡", "personality_profiles": ["默认"]},
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
+                ("[]", plugin_id),
+            )
+        with self.assertRaisesRegex(ValueError, "数据损坏"):
+            manager.install_to_world(self.world_id, plugin_id)
 
     def test_relationship_export_import(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
