@@ -124,6 +124,71 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_auto_npc_updates_respect_manual_core_and_dynamic_priority(self):
+        cid = self.manager.create(
+            self.world_id, "管家",
+            {"name": "管家", "source_priority": "manual", "motivations": ["保护家庭"]},
+            {"current_location": "地下室", "_manual_fields": ["current_location"]},
+        )
+        self.manager.update_npc_profile(
+            self.world_id, cid,
+            {"motivations": ["AI 改写动机"], "current_location": "花园",
+             "current_intention": "检查门锁"},
+            source="auto",
+        )
+        item = next(x for x in self.manager.list_world(self.world_id) if x["character_id"] == cid)
+        self.assertEqual(item["core"]["motivations"], ["保护家庭"])
+        self.assertEqual(item["dynamic"]["current_location"], "地下室")
+        self.assertEqual(item["dynamic"]["current_intention"], "检查门锁")
+
+    def test_manual_npc_update_recovers_from_malformed_lock_metadata(self):
+        cid = self.manager.create(
+            self.world_id, "女仆", {"name": "女仆"},
+            {"_npc_manual_fields": [{"invalid": "lock"}]},
+        )
+        self.manager.update_npc_profile(
+            self.world_id, cid, {"current_intention": "整理书房"}, source="manual"
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["current_intention"], "整理书房")
+        self.assertIn("current_intention", dynamic["_npc_manual_fields"])
+
+    def test_npc_context_handles_nonfinite_cognition_claim_confidence(self):
+        observer = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        target = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.update_character_cognition(
+            self.world_id, observer, target, awareness="met",
+            known_facts=["在大厅见过"],
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE character_cognition SET facts_json=? "
+                "WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                ('[{"content":"在大厅见过","confidence":Infinity}]',
+                 self.world_id, observer, target),
+            )
+        context = NPCDirector(self.db).build_context(self.world_id)
+        erin = next(item for item in context["npc_cognition"] if item["observer"] == "艾琳")
+        self.assertIn("可信度0%", erin["knows_about"][0]["known_facts"][0])
+
+    def test_npc_director_keeps_structured_schedule_as_list(self):
+        self.manager.create(
+            self.world_id, "管家", {"name": "管家"},
+            {"schedule": "原始日程"},
+        )
+        changed = NPCDirector(self.db).apply_updates(self.world_id, [{
+            "name": "管家",
+            "schedule": [
+                {"time": "07:30", "location": "厨房", "activity": "准备早餐"},
+                {"time": "invalid", "location": "错误"},
+            ],
+        }])
+        self.assertEqual(changed, 1)
+        item = self.manager.list_world(self.world_id)[0]
+        self.assertEqual(item["dynamic"]["schedule"], [
+            {"time": "07:30", "location": "厨房", "activity": "准备早餐"}
+        ])
+
     def test_affection_is_persisted_in_world_character_dynamic_data(self):
         cid = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, {"affection": 12})
         item = self.manager.list_world(self.world_id)[0]
