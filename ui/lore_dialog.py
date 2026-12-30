@@ -59,9 +59,14 @@ class LoreDialog(QDialog):
         worker = getattr(self, "worker", None)
         if worker is not None and worker.isRunning():
             return
+        try:
+            client = OpenAICompatibleClient(model["base_url"], key)
+        except Exception as exc:
+            QMessageBox.warning(self, "模型配置无效", str(exc))
+            return
         self.assist_button.setEnabled(False)
         self.assist_button.setText("正在创作…")
-        self.worker=LoreDraftWorker(OpenAICompatibleClient(model["base_url"],key),model,topic,self.rule.currentData())
+        self.worker=LoreDraftWorker(client,model,topic,self.rule.currentData())
         self.worker.done.connect(self.on_assist_done)
         self.worker.failed.connect(self.on_assist_failed)
         self.worker.start()
