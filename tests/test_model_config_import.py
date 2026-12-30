@@ -31,7 +31,9 @@ class ModelConfigImportTests(unittest.TestCase):
         for extra, message in (
             ({"enabled": "sometimes"}, "布尔值"),
             ({"provider": "unknown-provider"}, "服务类型"),
-            ({"base_url": "file:///tmp/model"}, "HTTP/HTTPS"),
+            ({"base_url": "file:///tmp/model"}, "Base URL"),
+            ({"base_url": "http://localhost:99999/v1"}, "Base URL"),
+            ({"base_url": "http://localhost/v1?key=secret"}, "Base URL"),
         ):
             with self.subTest(extra=extra):
                 with self.assertRaisesRegex(ValueError, message):
