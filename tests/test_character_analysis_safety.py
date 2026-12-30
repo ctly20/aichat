@@ -62,6 +62,18 @@ class CharacterAnalysisSafetyTests(unittest.TestCase):
         self.assertNotIn("current_location", dynamic)
         self.assertNotIn("inventory", dynamic)
 
+    def test_malformed_manual_lock_metadata_does_not_crash_analysis(self):
+        cid = self._character({
+            "current_location": "厨房",
+            "_manual_fields": None,
+            "_npc_manual_fields": "not-a-list",
+        })
+        self.manager.apply_analysis_update(
+            self.world_id, cid, proposed={"current_location": "花园"}
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["current_location"], "花园")
+
     def test_updates_are_world_scoped(self):
         cid = self._character({"current_location": "厨房"})
         other = self.db.create_world("隔离世界", activate=False)
