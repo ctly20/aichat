@@ -115,11 +115,13 @@ class BackupManager:
     @staticmethod
     def _validate_import_json(tables, global_characters, global_plugins):
         """Reject malformed JSON columns before an imported world can be committed."""
-        def check(rows, fields, table_name):
+        def check(rows, fields, table_name, optional_fields=()):
             for index, row in enumerate(rows):
                 if not isinstance(row, dict):
                     raise ValueError(f"导入数据无效：{table_name} 第 {index + 1} 条记录不是对象")
                 for field, expected in fields.items():
+                    if field not in row and field in optional_fields:
+                        continue
                     raw = row.get(field)
                     try:
                         value = json.loads(raw) if isinstance(raw, str) else raw
@@ -155,7 +157,8 @@ class BackupManager:
             "world_plugin_instances": {"state_json": dict},
         }
         for table_name, fields in specs.items():
-            check(tables.get(table_name, []), fields, table_name)
+            optional = {"source_event_ids_json", "source_message_ids", "source_event_ids"}
+            check(tables.get(table_name, []), fields, table_name, optional_fields=optional)
 
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
