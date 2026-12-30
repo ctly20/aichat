@@ -422,6 +422,23 @@ class DatabaseIsolationTests(unittest.TestCase):
             {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
         )
 
+    def test_world_import_rejects_overflowing_nested_json_numbers(self):
+        wid = self.db.active_world()["world_id"]
+        path = Path(self.tmp.name) / "overflow_world_state.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["world_states"][0]["state_json"] = (
+            '{"world_clock":{"day":1e999,"minute_of_day":480}}'
+        )
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "超出范围"):
+            manager.import_world(path, "异常世界时钟")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
