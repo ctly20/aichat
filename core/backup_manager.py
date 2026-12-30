@@ -110,9 +110,12 @@ class BackupManager:
                 from core.database import now_iso
                 sid="session_import_"+import_tag
                 c.execute("INSERT INTO chat_sessions(session_id,world_id,title,created_at) VALUES(?,?,?,?)",(sid,new_id,"主要对话",now_iso()))
+            message_map={}
             for row in tables.get("chat_messages",[]):
+                new_message_id="msg_import_"+import_tag+"_"+row["message_id"][-8:]
+                message_map[row["message_id"]]=new_message_id
                 c.execute("INSERT INTO chat_messages(message_id,world_id,session_id,role,content,created_at) VALUES(?,?,?,?,?,?)",
-                          ("msg_import_"+import_tag+"_"+row["message_id"][-8:],new_id,session_map[row["session_id"]],row["role"],row["content"],row["created_at"]))
+                          (new_message_id,new_id,session_map[row["session_id"]],row["role"],row["content"],row["created_at"]))
             for row in tables.get("world_lore",[]):
                 c.execute("INSERT INTO world_lore(lore_id,world_id,title,content,rule_type,learning_status,word_count,priority,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                           ("lore_import_"+import_tag+"_"+row["lore_id"][-8:],new_id,row["title"],row["content"],row["rule_type"],row["learning_status"],row["word_count"],row["priority"],row["created_at"],row["updated_at"]))
@@ -192,13 +195,24 @@ class BackupManager:
                 c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,?,?)",
                           (new_summary_id,new_id,row["summary_json"],json.dumps(new_ids),row["version"],row["created_at"]))
             for row in tables.get("memory_entries",[]):
+                try:
+                    old_message_ids=json.loads(row.get("source_message_ids") or "[]")
+                except (TypeError, ValueError):
+                    old_message_ids=[]
+                try:
+                    old_event_ids=json.loads(row.get("source_event_ids") or "[]")
+                except (TypeError, ValueError):
+                    old_event_ids=[]
+                message_ids=[message_map[x] for x in old_message_ids if x in message_map]
+                event_ids=[event_map[x] for x in old_event_ids if x in event_map]
                 c.execute("""INSERT INTO memory_entries
                     (memory_id,world_id,category,title,content,importance,pinned,tags_json,
                      source_message_ids,source_event_ids,active,created_at,updated_at)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     ("mem_import_"+import_tag+"_"+row["memory_id"][-8:],new_id,row["category"],row["title"],
                      row["content"],row["importance"],row["pinned"],row["tags_json"],
-                     row["source_message_ids"],row["source_event_ids"],row["active"],row["created_at"],row["updated_at"]))
+                     json.dumps(message_ids,ensure_ascii=False),json.dumps(event_ids,ensure_ascii=False),
+                     row["active"],row["created_at"],row["updated_at"]))
             for row in tables.get("memory_snapshots",[]):
                 snapshot=json.loads(row["snapshot_json"])
                 if "restore_compressed_event_ids" in snapshot:
