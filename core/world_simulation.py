@@ -33,8 +33,19 @@ class WorldSimulation:
         clock.setdefault("minutes_per_turn", 10)
         clock.setdefault("calendar", "通用历法")
         clock.setdefault("paused", False)
-        clock["day"] = max(1, int(clock["day"]))
-        clock["minute_of_day"] = max(0, min(1439, int(clock["minute_of_day"])))
+        try:
+            clock["day"] = max(1, int(clock["day"]))
+        except (TypeError, ValueError, OverflowError):
+            clock["day"] = 1
+        try:
+            clock["minute_of_day"] = max(0, min(1439, int(clock["minute_of_day"])))
+        except (TypeError, ValueError, OverflowError):
+            clock["minute_of_day"] = 8 * 60
+        try:
+            clock["minutes_per_turn"] = max(1, min(1440, int(clock["minutes_per_turn"])))
+        except (TypeError, ValueError, OverflowError):
+            clock["minutes_per_turn"] = 10
+        clock["paused"] = bool(clock["paused"])
         return clock
 
     @staticmethod
@@ -129,20 +140,50 @@ class WorldSimulation:
 
     def resolve_event(self, world_id, event_id, result, follow_ups=None):
         with self.db.connect() as c:
-            row = c.execute("SELECT event_json FROM world_events WHERE event_id=? AND world_id=?", (event_id, world_id)).fetchone()
-            if not row: raise ValueError("事件不存在于当前世界")
-            event = json.loads(row["event_json"])
+            row = c.execute(
+                "SELECT event_json FROM world_events WHERE event_id=? AND world_id=?",
+                (event_id, world_id),
+            ).fetchone()
+            if not row:
+                raise ValueError("事件不存在于当前世界")
+            try:
+                event = json.loads(row["event_json"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("事件数据损坏，无法安全结算") from exc
+            if not isinstance(event, dict):
+                raise ValueError("事件数据格式无效，无法安全结算")
             event["resolved"] = True
             event["resolution"] = str(result)[:2000]
             event["resolved_at"] = now_iso()
-            c.execute("UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
-                      (json.dumps(event, ensure_ascii=False), event_id, world_id))
-        # Resolved events must no longer be injected as currently active world events.
-        state = self.states.get_state(world_id)
-        active = state.get("active_events", [])
-        if isinstance(active, list):
+            c.execute(
+                "UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
+                (json.dumps(event, ensure_ascii=False), event_id, world_id),
+            )
+
+            # Persist event resolution and active-event removal in one transaction.
+            state_row = c.execute(
+                "SELECT state_json FROM world_states WHERE world_id=?", (world_id,)
+            ).fetchone()
+            if state_row:
+                try:
+                    state = json.loads(state_row["state_json"])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("世界状态数据损坏，无法安全结算事件") from exc
+                if not isinstance(state, dict):
+                    raise ValueError("世界状态格式无效，无法安全结算事件")
+            else:
+                state = dict(DEFAULT_STATE)
+            active = state.get("active_events", [])
+            if not isinstance(active, list):
+                active = []
             state["active_events"] = [value for value in active if value != event_id]
-            self.states.save_state(world_id, state)
+            c.execute(
+                """INSERT INTO world_states(world_id,state_json,version,updated_at)
+                VALUES(?,?,1,?) ON CONFLICT(world_id) DO UPDATE SET
+                state_json=excluded.state_json,version=world_states.version+1,
+                updated_at=excluded.updated_at""",
+                (world_id, json.dumps(state, ensure_ascii=False), now_iso()),
+            )
         created = []
         for item in (follow_ups or [])[:10]:
             if isinstance(item, dict):
