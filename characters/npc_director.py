@@ -81,6 +81,14 @@ class NPCDirector:
                 "status": relation["status"],
             })
 
+        persisted_cognition = self.characters.list_cognition_records(world_id)
+        cognition_by_observer = {}
+        for record in persisted_cognition:
+            observer_id = record["observer_character_id"]
+            target_id = record["target_character_id"]
+            if observer_id in by_id and target_id in by_id:
+                cognition_by_observer.setdefault(observer_id, {})[target_id] = record
+
         npcs = []
         cognition = []
         for item in roster:
@@ -104,14 +112,22 @@ class NPCDirector:
 
             known = []
             unknown = []
-            for record in self.characters.list_character_cognitions(world_id, item["character_id"]):
-                if record["target_character_id"] not in by_id:
+            own_records = cognition_by_observer.get(item["character_id"], {})
+            for target in roster:
+                target_id = target["character_id"]
+                if target_id == item["character_id"]:
                     continue
-                if record["awareness"] == "unknown" and not record["impression"] and not record["known_facts"] and not record["beliefs"]:
-                    unknown.append(record["target_name"])
+                record = own_records.get(target_id)
+                if not record or (
+                    record["awareness"] == "unknown"
+                    and not record["impression"]
+                    and not record["known_facts"]
+                    and not record["beliefs"]
+                ):
+                    unknown.append(target["canonical_name"])
                     continue
                 known.append({
-                    "target": record["target_name"],
+                    "target": target["canonical_name"],
                     "awareness": record["awareness"],
                     "impression": str(record["impression"] or "")[:120],
                     "known_facts": _brief_claims(record["known_facts"], 2, 100),
