@@ -79,7 +79,7 @@ class LocalRuntimeAssetTests(unittest.TestCase):
                 )
             self.assertEqual(url, "http://127.0.0.1:19931")
             self.assertTrue((root / "llama-server.log").is_file())
-            self.assertEqual(popen.call_args.kwargs["cwd"], str(executable.parent))
+            self.assertTrue(__import__("os").path.samefile(popen.call_args.kwargs["cwd"], executable.parent))
             manager.stop_server()
 
     def test_manual_runtime_closes_log_when_process_launch_fails(self):
