@@ -207,6 +207,19 @@ class DatabaseIsolationTests(unittest.TestCase):
         manager.restore_database(backup_path)
         self.assertEqual(self.db.world_message_count(first),1)
 
+    def test_failed_database_backup_keeps_existing_destination_intact(self):
+        from unittest.mock import patch
+
+        destination = Path(self.tmp.name) / "existing-backup.db"
+        destination.write_bytes(b"previous valid backup")
+        with patch("core.backup_manager.os.replace", side_effect=OSError("simulated replace failure")):
+            with self.assertRaises(OSError):
+                BackupManager(self.db).backup_database(destination)
+        self.assertEqual(destination.read_bytes(), b"previous valid backup")
+        self.assertEqual(
+            list(destination.parent.glob(destination.name + ".*.tmp")), []
+        )
+
     def test_failed_database_restore_keeps_current_database_intact(self):
         wid=self.db.active_world()["world_id"]
         self.db.add_message(wid,"user","当前数据库必须保留")
