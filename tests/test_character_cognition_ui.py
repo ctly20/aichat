@@ -44,6 +44,17 @@ class CharacterCognitionUITests(unittest.TestCase):
         editor._load_cognition_list()
         self.assertEqual(editor.cognition_list.count(), 2)
 
+    def test_relationship_graph_refreshes_automatically_while_visible(self):
+        graph = RelationshipGraphDialog(self.db, self.world_id)
+        self.addCleanup(graph.close)
+        graph.show()
+        self.app.processEvents()
+        self.assertTrue(graph._refresh_timer.isActive())
+        self.assertFalse(graph.isModal())
+        graph.hide()
+        self.app.processEvents()
+        self.assertFalse(graph._refresh_timer.isActive())
+
     def test_relationship_graph_builds_nodes_and_edges(self):
         self.manager.set_relationship(self.world_id, self.a, self.b, "朋友", "共同守密", 55)
         self.manager.update_character_cognition(
