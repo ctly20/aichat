@@ -31,7 +31,13 @@ class CharacterPanel(QWidget):
         self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.body=QWidget(); self.rows=QVBoxLayout(self.body); self.rows.addStretch(1)
         self.scroll.setWidget(self.body); layout.addWidget(self.scroll,1)
         self.note=QLabel("角色将从当前世界剧情中自动提取。\n单击右侧“编辑”按钮即可修改人物简介和档案。"); self.note.setWordWrap(True); layout.addWidget(self.note)
-    def set_world(self,world_id): self.world_id=world_id; self.refresh()
+    def set_world(self,world_id):
+        self.world_id=world_id
+        self.refresh()
+        dialog=getattr(self,"_relationship_graph_dialog",None)
+        if dialog is not None and dialog.isVisible():
+            dialog.world_id=world_id
+            dialog.refresh()
     def refresh(self):
         while self.rows.count():
             item=self.rows.takeAt(0); widget=item.widget()
