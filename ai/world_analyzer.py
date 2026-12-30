@@ -103,6 +103,8 @@ class WorldAnalyzer:
         states.save_state(world_id,state)
         active_ids=set()
         persisted_event_ids=[]
+        scene_participants_by_location={}
+        latest_unknown_location_participants=[]
         for event in data.get('events',[]):
             if not isinstance(event,dict): continue
             participants=[]
@@ -123,12 +125,46 @@ class WorldAnalyzer:
                     change['character_id']=by_name[str(cname).casefold()]['character_id']
                 converted.append(change)
             payload['state_changes']=converted
+            if participants:
+                event_location = str(payload.get("location") or "未知").strip()
+                location_key = event_location.casefold()
+                if location_key in ("", "未知", "unknown"):
+                    latest_unknown_location_participants = list(participants)
+                else:
+                    scene_participants_by_location.setdefault(location_key, set()).update(participants)
             event_hooks=payload.get('unresolved_hooks',[]) or []
             if not isinstance(event_hooks,list): event_hooks=[]
             for hook in event_hooks:
                 if hook not in state['unresolved_hooks']: state['unresolved_hooks'].append(hook)
             if isinstance(payload.get('summary'),str) and payload.get('summary').strip():
                 persisted_event_ids.append(states.create_event(world_id,payload))
+        # Persist a compact, authoritative list of people in the current scene.
+        scene_location = str(state.get("current_location") or "未知").strip()
+        location_key = scene_location.casefold()
+        if location_key in ("", "未知", "unknown"):
+            for event in reversed(data.get("events", [])):
+                if not isinstance(event, dict) or not event.get("participants"):
+                    continue
+                event_location = str(event.get("location") or "未知").strip()
+                if event_location.casefold() not in ("", "未知", "unknown"):
+                    scene_location = event_location
+                    location_key = scene_location.casefold()
+                    state["current_location"] = scene_location
+                    break
+        scene_ids = set(scene_participants_by_location.get(location_key, set()))
+        if not scene_ids and location_key in ("", "未知", "unknown"):
+            scene_ids.update(latest_unknown_location_participants)
+        if not scene_ids:
+            for item in manager.list_world(world_id, include_ignored=False):
+                if str(item["dynamic"].get("current_location") or "").strip().casefold() == location_key and location_key not in ("", "未知", "unknown"):
+                    scene_ids.add(item["character_id"])
+        old_scene_location = str(state.get("scene_location") or "未知").strip().casefold()
+        if scene_ids:
+            state["scene_participant_ids"] = sorted(scene_ids)
+            state["scene_location"] = scene_location
+        elif old_scene_location != location_key:
+            state["scene_participant_ids"] = []
+            state["scene_location"] = scene_location
         states.save_state(world_id,state)
         data["_persisted_event_ids"] = persisted_event_ids
         # Keep each NPC's knowledge strictly directional and traceable to this turn.
