@@ -412,6 +412,15 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(
             {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
         )
+        backup.export_world(wid, path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["character_cognition"][0]["confidence"] = float("inf")
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "confidence"):
+            backup.import_world(path, "异常认知置信度")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
 
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
