@@ -311,7 +311,20 @@ class CharacterManager:
                         (relationship_id,world_id,from_character_id,to_character_id,relation_type,description,strength,status,source,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?)
                         ON CONFLICT(world_id,from_character_id,to_character_id,relation_type)
-                        DO UPDATE SET description=excluded.description,strength=excluded.strength,status=excluded.status,updated_at=excluded.updated_at""",
+                        DO UPDATE SET
+                            description=CASE
+                                WHEN character_relationships.source='manual' AND excluded.source!='manual'
+                                THEN character_relationships.description ELSE excluded.description END,
+                            strength=CASE
+                                WHEN character_relationships.source='manual' AND excluded.source!='manual'
+                                THEN character_relationships.strength ELSE excluded.strength END,
+                            status=CASE
+                                WHEN character_relationships.source='manual' AND excluded.source!='manual'
+                                THEN character_relationships.status ELSE excluded.status END,
+                            source=CASE
+                                WHEN excluded.source='manual' THEN 'manual'
+                                ELSE character_relationships.source END,
+                            updated_at=excluded.updated_at""",
                         ("rel_"+uuid.uuid4().hex[:12],world_id,left,right,rel["relation_type"],rel["description"],rel["strength"],rel["status"],rel["source"],now_iso()))
             # Preserve historical attribution when a duplicate character is merged.
             c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
