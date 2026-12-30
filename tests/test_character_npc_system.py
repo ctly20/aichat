@@ -32,6 +32,14 @@ class CharacterNPCSystemTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.manager.set_relationship(other, a, b, "朋友")
 
+    def test_relationship_strength_rejects_nonfinite_and_boolean_values(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        for value in (float("inf"), float("nan"), True):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "关系强度"):
+                    self.manager.set_relationship(self.world_id, a, b, "认识", strength=value)
+
     def test_auto_relationship_update_cannot_override_manual_relation(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
