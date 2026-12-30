@@ -31,21 +31,49 @@ class BackupManager:
         source=Path(source_path)
         if not source.exists(): raise FileNotFoundError(source)
         if source.resolve()==self.db.path.resolve(): raise ValueError("不能将当前数据库作为恢复来源")
-        check=sqlite3.connect(source)
+
+        # Stage and migrate the candidate away from the live database. A failed
+        # migration must never replace the user's current, working database.
+        self.db.path.parent.mkdir(parents=True,exist_ok=True)
+        stamp=datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        temp=self.db.path.with_name(self.db.path.name+f".restore_{stamp}.tmp")
+        current_backup=self.db.path.with_name(
+            self.db.path.stem+f"_before_restore_{stamp}"+self.db.path.suffix
+        )
         try:
-            result=check.execute("PRAGMA integrity_check").fetchone()[0]
-            has_worlds=check.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worlds'").fetchone()
-            if result!="ok" or not has_worlds: raise ValueError("备份文件损坏或不是世界系统数据库")
-        finally: check.close()
-        stamp=datetime.now().strftime("%Y%m%d_%H%M%S")
-        current_backup=self.db.path.with_name(self.db.path.stem+f"_before_restore_{stamp}"+self.db.path.suffix)
-        if self.db.path.exists(): shutil.copy2(self.db.path,current_backup)
-        temp=self.db.path.with_suffix(self.db.path.suffix+".restore_tmp")
-        shutil.copy2(source,temp)
-        os.replace(temp,self.db.path)
-        # Re-run migrations and validate the restored DB.
-        self.db._init_schema()
-        return str(current_backup) if current_backup.exists() else ""
+            shutil.copy2(source,temp)
+            check=sqlite3.connect(temp)
+            try:
+                result=check.execute("PRAGMA integrity_check").fetchone()[0]
+                has_worlds=check.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='worlds'"
+                ).fetchone()
+                if result!="ok" or not has_worlds:
+                    raise ValueError("备份文件损坏或不是世界系统数据库")
+            finally:
+                check.close()
+
+            # Database initialization applies all current schema migrations.
+            candidate=Database(temp)
+            check=sqlite3.connect(temp)
+            try:
+                result=check.execute("PRAGMA integrity_check").fetchone()[0]
+                foreign_key_errors=check.execute("PRAGMA foreign_key_check").fetchall()
+                if result!="ok" or foreign_key_errors:
+                    raise ValueError("备份迁移后完整性检查失败，已取消恢复")
+                if not check.execute("SELECT 1 FROM worlds LIMIT 1").fetchone():
+                    raise ValueError("备份数据库中没有可恢复的世界")
+            finally:
+                check.close()
+
+            # Make a consistent backup of the live DB immediately before swap.
+            if self.db.path.exists():
+                self.backup_database(current_backup)
+            os.replace(temp,self.db.path)
+            return str(current_backup) if current_backup.exists() else ""
+        finally:
+            if temp.exists():
+                temp.unlink(missing_ok=True)
     def export_world(self,world_id,destination):
         with self.db.connect() as c:
             world=c.execute("SELECT * FROM worlds WHERE world_id=?",(world_id,)).fetchone()

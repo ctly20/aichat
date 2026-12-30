@@ -1,4 +1,5 @@
 import tempfile
+import sqlite3
 import json
 import unittest
 from pathlib import Path
@@ -193,6 +194,29 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.db.add_message(first,"user","恢复前新增数据")
         manager.restore_database(backup_path)
         self.assertEqual(self.db.world_message_count(first),1)
+
+    def test_failed_database_restore_keeps_current_database_intact(self):
+        wid=self.db.active_world()["world_id"]
+        self.db.add_message(wid,"user","当前数据库必须保留")
+        broken=Path(self.tmp.name)/"broken_restore.db"
+        conn=sqlite3.connect(broken)
+        try:
+            # A valid SQLite file with an incompatible worlds table passes the
+            # initial integrity check but fails current schema migration.
+            conn.execute("CREATE TABLE worlds (unexpected TEXT)")
+            conn.commit()
+        finally:
+            conn.close()
+
+        with self.assertRaises((sqlite3.DatabaseError, ValueError)):
+            BackupManager(self.db).restore_database(broken)
+
+        self.assertEqual(self.db.active_world()["world_id"],wid)
+        self.assertEqual(
+            [row["content"] for row in self.db.get_messages(wid)],
+            ["当前数据库必须保留"],
+        )
+        self.assertFalse(list(Path(self.tmp.name).glob("test.db.restore_*.tmp")))
 
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
