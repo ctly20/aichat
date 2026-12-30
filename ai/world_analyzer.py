@@ -166,7 +166,7 @@ class WorldAnalyzer:
                 if location_key in ("", "未知", "unknown"):
                     latest_unknown_location_participants = list(participants)
                 else:
-                    scene_participants_by_location[location_key] = set(participants)
+                    scene_participants_by_location.setdefault(location_key, set()).update(participants)
             event_hooks=payload.get('unresolved_hooks',[]) or []
             if not isinstance(event_hooks,list): event_hooks=[]
             for hook in event_hooks:
