@@ -154,19 +154,22 @@ class RelationshipGraphDialog(QDialog):
                 "#75b8f0", False, strength, direction_offset,
             )
 
-        for character in characters:
-            observer_id = character["character_id"]
-            for cognition in self.manager.list_character_cognitions(self.world_id, observer_id):
-                if cognition["awareness"] == "unknown":
-                    continue
-                start = positions.get(observer_id)
-                end = positions.get(cognition["target_character_id"])
-                if start is None or end is None:
-                    continue
-                self._add_arrow(
-                    start, end, cognition["awareness_label"],
-                    "#d8b36b", True, 1.5,
-                )
+        for cognition in self.manager.list_cognition_records(self.world_id):
+            if cognition["awareness"] == "unknown":
+                continue
+            start = positions.get(cognition["observer_character_id"])
+            end = positions.get(cognition["target_character_id"])
+            if start is None or end is None:
+                continue
+            awareness_label = {
+                "heard_of": "听说过",
+                "met": "见过",
+                "acquainted": "认识",
+            }.get(cognition["awareness"], "认知")
+            self._add_arrow(
+                start, end, awareness_label,
+                "#d8b36b", True, 1.5,
+            )
 
         for character in characters:
             center = positions[character["character_id"]]
