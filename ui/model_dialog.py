@@ -73,6 +73,11 @@ def parse_imported_model_configs(data, local_only=False):
         cfg["display_name"] = cfg["display_name"].strip()
         cfg["model_id"] = cfg["model_id"].strip()
         cfg["base_url"] = cfg["base_url"].strip() if isinstance(cfg["base_url"], str) else ""
+        if not cfg["display_name"] or not cfg["model_id"]:
+            raise ValueError(f"第 {index + 1} 条模型配置的名称和模型 ID 不能为空")
+        api_key = item.get("api_key") or ""
+        if not isinstance(api_key, str):
+            raise ValueError(f"第 {index + 1} 条模型配置的 API Key 必须是文本")
         try:
             cfg["base_url"] = OpenAICompatibleClient(cfg["base_url"], "").base_url
         except ValueError as exc:
@@ -105,7 +110,7 @@ def parse_imported_model_configs(data, local_only=False):
             raise ValueError(f"第 {index + 1} 条模型配置的 Base URL 无效")
         if not isinstance(cfg["system_prompt"], str):
             raise ValueError(f"第 {index + 1} 条模型配置的系统提示词必须是文本")
-        parsed.append((cfg, str(item.get("api_key") or "")))
+        parsed.append((cfg, api_key))
     return parsed
 
 class TestWorker(QThread):
