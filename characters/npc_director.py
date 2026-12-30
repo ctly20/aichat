@@ -201,10 +201,11 @@ class NPCDirector:
                                     clean[field] = text.strip()[:300]
                             entries.append(clean)
                         fields[key] = entries
+                elif key == "autonomy_enabled":
+                    if isinstance(value, bool):
+                        fields[key] = value
                 elif isinstance(value, str):
                     fields[key] = value.strip()[:500]
-                elif key == "autonomy_enabled" and isinstance(value, bool):
-                    fields[key] = value
             if fields:
                 self.characters.update_npc_profile(world_id, character["character_id"], fields, source=source)
                 changed += 1
