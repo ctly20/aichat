@@ -15,7 +15,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QListWidget,
+    QListWidgetItem,
     QScrollArea,
+    QTabWidget,
     QSizePolicy,
     QTextEdit,
     QVBoxLayout,
@@ -169,6 +172,16 @@ class CharacterEditor(QDialog):
         self.relationship_history = self._text_edit("", read_only=True, min_height=132)
         self._load_relationship_history()
 
+        self.cognition_list = QListWidget()
+        self._cognition_by_id = {}
+        self.cognition_status = QLabel("选择左侧人物查看当前角色对其的认知。")
+        self.cognition_status.setWordWrap(True)
+        self.cognition_impression = self._text_edit("", read_only=True, min_height=58)
+        self.cognition_facts = self._text_edit("", read_only=True, min_height=90)
+        self.cognition_beliefs = self._text_edit("", read_only=True, min_height=76)
+        self.cognition_events = self._text_edit("", read_only=True, min_height=70)
+        self._load_cognition_list()
+
         self.allow_auto = QCheckBox("解除动态字段手动锁定，允许 AI 后续自动更新")
 
         rows = [
@@ -206,7 +219,10 @@ class CharacterEditor(QDialog):
         form.addRow("动态更新策略", self.allow_auto)
 
         self.scroll_area.setWidget(self.form_host)
-        root.addWidget(self.scroll_area, 1)
+        self.tabs = QTabWidget(self)
+        self.tabs.addTab(self.scroll_area, "角色简介")
+        self.tabs.addTab(self._build_cognition_page(), "对其他 NPC 的认知")
+        root.addWidget(self.tabs, 1)
 
         footer = QHBoxLayout()
         shortcut_hint = QLabel("单行输入框按 Enter 保存；多行文本按 Ctrl+Enter 保存")
@@ -243,6 +259,118 @@ class CharacterEditor(QDialog):
             shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
             shortcut.activated.connect(self.save)
             self._save_shortcuts.append(shortcut)
+
+    def _build_cognition_page(self):
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        intro = QLabel(
+            "这里记录当前角色自己知道什么、听说过谁，以及对其他人物的个人印象。"
+            "每个方向独立保存，不会因为 A 认识 B 就自动让 B 认识 A。新加入的人物会自动列出。"
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        body = QHBoxLayout()
+        self.cognition_list.setMinimumWidth(170)
+        body.addWidget(self.cognition_list, 1)
+
+        detail = QVBoxLayout()
+        detail.addWidget(self.cognition_status)
+        detail.addWidget(QLabel("个人印象"))
+        detail.addWidget(self.cognition_impression, 1)
+        detail.addWidget(QLabel("已掌握的信息（含来源与可信度）"))
+        detail.addWidget(self.cognition_facts, 2)
+        detail.addWidget(QLabel("猜测、传闻或尚未证实的判断"))
+        detail.addWidget(self.cognition_beliefs, 2)
+        detail.addWidget(QLabel("关联剧情来源"))
+        detail.addWidget(self.cognition_events, 1)
+        body.addLayout(detail, 3)
+        layout.addLayout(body, 1)
+
+        refresh = QPushButton("刷新人物列表")
+        refresh.clicked.connect(self._load_cognition_list)
+        layout.addWidget(refresh)
+        self.cognition_list.currentItemChanged.connect(self._show_cognition)
+        return page
+
+    def _load_cognition_list(self):
+        rows = CharacterManager(self.db).list_character_cognitions(
+            self.world_id, self.character["character_id"]
+        )
+        self._cognition_by_id = {row["target_character_id"]: row for row in rows}
+        self.cognition_list.clear()
+        for row in rows:
+            item = QListWidgetItem(
+                f'{row["target_name"]}  ·  {row["awareness_label"]}'
+            )
+            item.setData(Qt.ItemDataRole.UserRole, row["target_character_id"])
+            self.cognition_list.addItem(item)
+        if rows:
+            self.cognition_list.setCurrentRow(0)
+        else:
+            self._show_cognition(None)
+
+    def _show_cognition(self, current, previous=None):
+        if current is None:
+            self.cognition_status.setText("当前世界没有其他可查看的人物。")
+            self.cognition_impression.clear()
+            self.cognition_facts.clear()
+            self.cognition_beliefs.clear()
+            self.cognition_events.clear()
+            return
+        target_id = current.data(Qt.ItemDataRole.UserRole)
+        record = self._cognition_by_id.get(target_id, {})
+        self.cognition_status.setText(
+            f'{record.get("target_name", "未知人物")}：{record.get("awareness_label", "陌生人（尚未听说）")}'
+        )
+        self.cognition_impression.setPlainText(record.get("impression") or "暂无个人印象")
+
+        def render_claims(values):
+            lines = []
+            for claim in values or []:
+                if isinstance(claim, dict):
+                    content = str(claim.get("content") or "").strip()
+                    source = {
+                        "direct_observation": "亲眼所见",
+                        "player_told": "玩家告知",
+                        "npc_told": "他人告知",
+                        "rumor": "传闻",
+                        "inference": "推测",
+                        "manual": "手动记录",
+                    }.get(claim.get("source"), str(claim.get("source") or "来源未知"))
+                    confidence = claim.get("confidence")
+                    status = " · 已更正" if claim.get("status") == "corrected" else ""
+                    suffix = f" · 可信度 {float(confidence):.0%}" if isinstance(confidence, (int, float)) else ""
+                    if content:
+                        lines.append(f"• {content}（{source}{suffix}{status}）")
+                elif str(claim).strip():
+                    lines.append(f"• {str(claim).strip()}")
+            return "\\n".join(lines) or "暂无记录"
+
+        self.cognition_facts.setPlainText(render_claims(record.get("known_facts")))
+        self.cognition_beliefs.setPlainText(render_claims(record.get("beliefs")))
+        event_ids = record.get("source_event_ids", [])
+        event_lines = []
+        if event_ids:
+            placeholders = ",".join("?" for _ in event_ids)
+            with self.db.connect() as connection:
+                events = connection.execute(
+                    "SELECT event_id,event_json FROM world_events WHERE world_id=? AND event_id IN (" + placeholders + ")",
+                    [self.world_id, *event_ids],
+                ).fetchall()
+            by_event = {row["event_id"]: row["event_json"] for row in events}
+            for event_id in event_ids:
+                raw = by_event.get(event_id)
+                if not raw:
+                    continue
+                try:
+                    event = json.loads(raw)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                event_lines.append(
+                    f'{event.get("time", "时间未知")}：{event.get("summary", "相关剧情事件")}'
+                )
+        self.cognition_events.setPlainText("\\n".join(event_lines) or "暂无关联剧情来源")
 
     def _load_relationship_history(self):
         """Show an auditable, world-scoped timeline of affection and relationship changes."""
