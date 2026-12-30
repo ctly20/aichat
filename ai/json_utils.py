@@ -1,15 +1,27 @@
 import json
 
+
+def _reject_nonstandard_constant(value):
+    raise ValueError(f"模型返回了非标准 JSON 数值：{value}")
+
+
 def parse_json_object(text: str):
-    raw=(text or "").strip()
+    raw = (text or "").strip()
     if raw.startswith("```"):
-        raw=raw.split("\n",1)[-1]
-        if raw.endswith("```"): raw=raw[:-3].strip()
+        raw = raw.split("\n", 1)[-1]
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
     try:
-        value=json.loads(raw)
+        value = json.loads(raw, parse_constant=_reject_nonstandard_constant)
     except json.JSONDecodeError:
-        start=raw.find("{"); end=raw.rfind("}")
-        if start<0 or end<=start: raise ValueError("模型没有返回有效 JSON 对象")
-        value=json.loads(raw[start:end+1])
-    if not isinstance(value,dict): raise ValueError("模型返回的 JSON 顶层必须是对象")
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("模型没有返回有效 JSON 对象")
+        value = json.loads(
+            raw[start:end + 1],
+            parse_constant=_reject_nonstandard_constant,
+        )
+    if not isinstance(value, dict):
+        raise ValueError("模型返回的 JSON 顶层必须是对象")
     return value
