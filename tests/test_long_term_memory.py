@@ -75,6 +75,24 @@ class LongTermMemoryTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         self.assertEqual(self.memory.list(self.world_id)[0]["title"], "保护承诺")
 
+    def test_extraction_ignores_malformed_tag_and_pin_types(self):
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps({"memories": [{
+                    "category": "event", "title": "异常标签",
+                    "content": "本轮发生了值得记住的事情。",
+                    "importance": 5, "tags": "not-an-array", "pinned": "false",
+                }]}, ensure_ascii=False)
+
+        saved = self.memory.extract_from_turn(
+            FakeAPI(), {"model_id": "fake", "max_output_tokens": 2048},
+            self.world_id, "主角经历了一件事。",
+        )
+        self.assertEqual(len(saved), 1)
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["tags"], [])
+        self.assertFalse(item["pinned"])
+
     def test_extracted_memories_keep_source_event_links(self):
         class FakeAPI:
             def chat(self, *args, **kwargs):
