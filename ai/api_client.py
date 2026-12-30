@@ -1,5 +1,6 @@
 """OpenAI 兼容 Chat Completions 客户端，支持本地推理服务。"""
 import json
+import math
 import socket
 import urllib.error
 import urllib.request
@@ -16,13 +17,20 @@ class OpenAICompatibleClient:
         self.api_key = str(api_key or "")
         try:
             self.timeout = float(timeout)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("API 超时时间必须是正数") from exc
-        if self.timeout <= 0:
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("API 超时时间必须是正数")
         parsed = urlparse(self.base_url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise ValueError("Base URL 必须是有效的 HTTP 或 HTTPS 地址")
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                or parsed.query or parsed.fragment or parsed.username or parsed.password):
+            raise ValueError("Base URL 必须是有效的 HTTP 或 HTTPS 地址，且不能包含查询参数、片段或内嵌凭据")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("Base URL 端口无效") from exc
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError("Base URL 端口必须在 1 到 65535 之间")
 
     def _api_root(self):
         # 本地服务经常只填写 http://127.0.0.1:端口；自动补全 OpenAI 兼容 API 前缀。
@@ -127,16 +135,26 @@ class OpenAICompatibleClient:
         raise APIError(f"API 响应 content 类型不受支持：{type(content).__name__}")
 
     def chat(self, model: str, messages: list[dict], temperature=0.8, max_tokens=2048):
-        if not str(model or "").strip():
+        model = str(model or "").strip()
+        if not model:
             raise ValueError("模型 ID 不能为空")
         if not isinstance(messages, list) or not messages:
             raise ValueError("聊天消息必须是非空列表")
+        if any(
+            not isinstance(message, dict)
+            or message.get("role") not in ("system", "user", "assistant", "tool")
+            or "content" not in message
+            for message in messages
+        ):
+            raise ValueError("聊天消息必须是包含有效 role 和 content 的对象数组")
         try:
             temperature = float(temperature)
+            if isinstance(max_tokens, bool):
+                raise ValueError("最大输出长度不能是布尔值")
             max_tokens = int(max_tokens)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("温度或最大输出长度不是有效数字") from exc
-        if not 0 <= temperature <= 2 or max_tokens < 1:
+        if not math.isfinite(temperature) or not 0 <= temperature <= 2 or max_tokens < 1:
             raise ValueError("温度必须在 0 到 2 之间，最大输出长度必须大于 0")
         return self._request({
             "model": model,
