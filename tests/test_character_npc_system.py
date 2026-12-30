@@ -265,6 +265,31 @@ class CharacterNPCSystemTests(unittest.TestCase):
             reloaded["dynamic"]["current_intention"], "守住地下室入口"
         )
 
+    def test_merge_does_not_overwrite_manual_relationship_with_auto_duplicate(self):
+        keep = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        duplicate = self.manager.create(
+            self.world_id, "艾琳（重复）", {"name": "艾琳（重复）"}
+        )
+        target = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.set_relationship(
+            self.world_id, keep, target, "信任", "人工确认的深度信任",
+            85, source="manual",
+        )
+        self.manager.set_relationship(
+            self.world_id, duplicate, target, "信任", "AI 推测关系较差",
+            -60, source="auto",
+        )
+
+        self.manager.merge(self.world_id, keep, duplicate)
+        relation = next(
+            item for item in self.manager.list_relationships(self.world_id, keep)
+            if item["from_character_id"] == keep
+            and item["to_character_id"] == target
+        )
+        self.assertEqual(relation["description"], "人工确认的深度信任")
+        self.assertEqual(relation["strength"], 85)
+        self.assertEqual(relation["source"], "manual")
+
     def test_merge_preserves_relationships(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         duplicate = self.manager.create(self.world_id, "艾琳（重复）", {"name": "艾琳（重复）"})
