@@ -393,6 +393,26 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(restored_state["active_events"], [imported_event])
         self.assertEqual(restored_state["scene_participant_ids"], [imported_character])
 
+    def test_world_import_rejects_nonfinite_relationship_and_cognition_values(self):
+        wid = self.db.active_world()["world_id"]
+        manager = CharacterManager(self.db)
+        a = manager.create(wid, "关系角色A", {"name": "关系角色A"})
+        b = manager.create(wid, "关系角色B", {"name": "关系角色B"})
+        manager.set_relationship(wid, a, b, "朋友", "正常关系", 20)
+        manager.update_character_cognition(wid, a, b, awareness="met", confidence=0.5)
+        path = Path(self.tmp.name) / "invalid_relationship.json"
+        backup = BackupManager(self.db)
+        backup.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["character_relationships"][0]["strength"] = float("inf")
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "strength"):
+            backup.import_world(path, "异常关系强度")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
