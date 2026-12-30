@@ -1,4 +1,4 @@
-import json, uuid
+import json, uuid, math
 from core.database import now_iso
 
 class CharacterManager:
@@ -186,6 +186,7 @@ class CharacterManager:
                 "affection" not in locked
                 and isinstance(delta, (int, float))
                 and not isinstance(delta, bool)
+                and (not isinstance(delta, float) or math.isfinite(delta))
             ):
                 try:
                     current = int(dynamic.get("affection", 0) or 0)
@@ -304,6 +305,13 @@ class CharacterManager:
                 (world_id, remove_id, remove_id),
             ).fetchall()
             awareness_rank = {"unknown": 0, "heard_of": 1, "met": 2, "acquainted": 3}
+            def claim_score(claim):
+                try:
+                    value = float(claim.get("confidence", 0) or 0)
+                    return value if math.isfinite(value) else 0.0
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    return 0.0
+
             def merge_claim_json(left_raw, right_raw):
                 try: left_values = json.loads(left_raw or "[]")
                 except (TypeError, ValueError): left_values = []
@@ -316,7 +324,7 @@ class CharacterManager:
                         if content and (
                             content not in merged
                             or claim.get("status") == "corrected"
-                            or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)
+                            or claim_score(claim) >= claim_score(merged[content])
                         ):
                             merged[content] = claim
                 return list(merged.values())[-12:]
@@ -336,15 +344,19 @@ class CharacterManager:
                     (world_id, new_observer, new_target),
                 ).fetchone()
                 if existing:
-                    old_rank = awareness_rank.get(cognition["awareness"], 0)
-                    new_rank = awareness_rank.get(existing["awareness"], 0)
-                    awareness = cognition["awareness"] if old_rank > new_rank else existing["awareness"]
+                    old_awareness = cognition["awareness"] if isinstance(cognition["awareness"], str) and cognition["awareness"] in awareness_rank else "unknown"
+                    new_awareness = existing["awareness"] if isinstance(existing["awareness"], str) and existing["awareness"] in awareness_rank else "unknown"
+                    old_rank = awareness_rank.get(old_awareness, 0)
+                    new_rank = awareness_rank.get(new_awareness, 0)
+                    awareness = old_awareness if old_rank > new_rank else new_awareness
                     try:
                         old_events = json.loads(cognition["source_event_ids_json"] or "[]")
                     except (TypeError, ValueError): old_events = []
                     try:
                         new_events = json.loads(existing["source_event_ids_json"] or "[]")
                     except (TypeError, ValueError): new_events = []
+                    if not isinstance(old_events, list): old_events = []
+                    if not isinstance(new_events, list): new_events = []
                     event_ids = list(dict.fromkeys(
                         [x for x in new_events + old_events if isinstance(x, str) and x]
                     ))[-30:]
@@ -357,7 +369,8 @@ class CharacterManager:
                             awareness, existing["impression"] or cognition["impression"],
                             json.dumps(merge_claim_json(existing["facts_json"], cognition["facts_json"]), ensure_ascii=False),
                             json.dumps(merge_claim_json(existing["beliefs_json"], cognition["beliefs_json"]), ensure_ascii=False),
-                            source, max(float(existing["confidence"] or 0), float(cognition["confidence"] or 0)),
+                            source, max(claim_score({"confidence": existing["confidence"]}),
+                                        claim_score({"confidence": cognition["confidence"]})),
                             json.dumps(event_ids, ensure_ascii=False), now_iso(),
                             world_id, new_observer, new_target,
                         ),
@@ -396,11 +409,30 @@ class CharacterManager:
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
                          description="", strength=0, status="active", source="manual", source_event_ids=None):
-        relation_type=str(relation_type or "").strip()
-        if not relation_type: raise ValueError("关系类型不能为空")
+        if not isinstance(relation_type, str) or not relation_type.strip():
+            raise ValueError("关系类型不能为空")
+        relation_type = relation_type.strip()[:80]
         if from_character_id==to_character_id: raise ValueError("角色不能与自己建立关系")
-        try: strength=max(-100,min(100,int(strength)))
-        except (TypeError,ValueError): raise ValueError("关系强度必须为 -100 到 100 的整数")
+        try:
+            if isinstance(strength, bool):
+                raise ValueError
+            numeric_strength = float(strength)
+            if not math.isfinite(numeric_strength):
+                raise ValueError
+            strength = max(-100, min(100, int(numeric_strength)))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("关系强度必须为 -100 到 100 的有限数值")
+        description = description.strip()[:1000] if isinstance(description, str) else ""
+        status = status.strip()[:40] if isinstance(status, str) and status.strip() else "active"
+        if source not in ("manual", "auto", "plugin"):
+            raise ValueError("关系来源无效")
+        if source_event_ids is not None:
+            if not isinstance(source_event_ids, (list, tuple, set)):
+                raise ValueError("来源事件 ID 必须是数组")
+            source_event_ids = [
+                value for value in source_event_ids
+                if isinstance(value, str) and value
+            ][:100]
         now=now_iso()
         with self.db.connect() as c:
             valid=c.execute("""SELECT COUNT(*) n FROM world_characters
