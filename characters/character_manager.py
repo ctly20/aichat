@@ -54,6 +54,18 @@ class CharacterManager:
                       (core.get("name") or "未命名角色",json.dumps(core,ensure_ascii=False),now_iso(),character_id))
     def update_dynamic(self, world_id, character_id, dynamic, touch_seen=True):
         with self.db.connect() as c:
+            current_row = c.execute(
+                "SELECT dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
+                (world_id, character_id),
+            ).fetchone()
+            if not current_row:
+                raise ValueError("当前世界不存在该角色")
+            previous = json.loads(current_row["dynamic_json"] or "{}")
+            for field_name in ("affection", "opinion_of_player", "relationship_progress"):
+                self._write_history(
+                    c, world_id, field_name, previous.get(field_name),
+                    dynamic.get(field_name), source="manual", character_id=character_id,
+                )
             if touch_seen:
                 cur=c.execute("UPDATE world_characters SET dynamic_json=?,last_seen=? WHERE world_id=? AND character_id=?",(json.dumps(dynamic,ensure_ascii=False),now_iso(),world_id,character_id))
             else:
