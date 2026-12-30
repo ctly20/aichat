@@ -251,7 +251,7 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(merged["dynamic"]["current_location"], "未知")
         self.assertEqual(
             set(merged["dynamic"]["_npc_manual_fields"]),
-            {"goals", "current_intention"},
+            {"goals", "current_location", "current_intention"},
         )
 
         changed = NPCDirector(self.db).apply_updates(
