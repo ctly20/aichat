@@ -70,6 +70,52 @@ class CompressionSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "world_state"):
                 compressor.preview(world_id, [event_ids[0]])
 
+    def test_failed_compression_commit_rolls_back_snapshot_and_summary(self):
+        import json
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from core.database import Database
+        from core.world_manager import WorldStateManager
+        from memory.memory_manager import ManualCompressor
+
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps(valid_summary())
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "world.db")
+            world_id = db.active_world()["world_id"]
+            states = WorldStateManager(db)
+            event_ids = [
+                states.create_event(world_id, {"summary": f"事件{i}"})
+                for i in range(4)
+            ]
+            compressor = ManualCompressor(
+                db, FakeAPI(), {"model_id": "fake", "max_output_tokens": 2048}, states
+            )
+            preview = compressor.preview(world_id, [event_ids[0]])
+            with db.connect() as connection:
+                connection.execute(
+                    "CREATE TRIGGER fail_compression_job BEFORE INSERT ON compression_jobs "
+                    "BEGIN SELECT RAISE(ABORT, 'forced failure'); END"
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                compressor.confirm(preview)
+            with db.connect() as connection:
+                snapshots = connection.execute(
+                    "SELECT COUNT(*) n FROM memory_snapshots WHERE world_id=?", (world_id,)
+                ).fetchone()["n"]
+                summaries = connection.execute(
+                    "SELECT COUNT(*) n FROM memory_summaries WHERE world_id=?", (world_id,)
+                ).fetchone()["n"]
+                compressed = connection.execute(
+                    "SELECT compressed FROM world_events WHERE event_id=?", (event_ids[0],)
+                ).fetchone()["compressed"]
+            self.assertEqual(snapshots, 0)
+            self.assertEqual(summaries, 0)
+            self.assertEqual(compressed, 0)
+
     def test_does_not_mutate_original_rule_list(self):
         rules = [{"title": "固定设定", "content": "不能改写"}]
         value = valid_summary()
