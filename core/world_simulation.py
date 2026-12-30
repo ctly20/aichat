@@ -137,6 +137,12 @@ class WorldSimulation:
             event["resolved_at"] = now_iso()
             c.execute("UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
                       (json.dumps(event, ensure_ascii=False), event_id, world_id))
+        # Resolved events must no longer be injected as currently active world events.
+        state = self.states.get_state(world_id)
+        active = state.get("active_events", [])
+        if isinstance(active, list):
+            state["active_events"] = [value for value in active if value != event_id]
+            self.states.save_state(world_id, state)
         created = []
         for item in (follow_ups or [])[:10]:
             if isinstance(item, dict):
@@ -148,8 +154,18 @@ class WorldSimulation:
         with self.db.connect() as c:
             rows = c.execute("SELECT event_id,event_json FROM world_events WHERE world_id=?", (world_id,)).fetchall()
             for row in rows:
-                event = json.loads(row["event_json"])
-                if event.get("scheduled") and not event.get("triggered") and int(event.get("trigger_day", 999999)) <= day:
+                try:
+                    event = json.loads(row["event_json"])
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                try:
+                    trigger_day = int(event.get("trigger_day", 999999))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if (event.get("scheduled") and not event.get("resolved")
+                        and not event.get("triggered") and trigger_day <= day):
                     event["triggered"] = True
                     event["triggered_at"] = now_iso()
                     c.execute("UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",

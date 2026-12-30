@@ -78,6 +78,27 @@ class WorldSimulationTests(unittest.TestCase):
         finally:
             events.close()
 
+    def test_resolved_events_are_removed_from_active_state_and_not_reactivated(self):
+        event_id = self.sim.schedule_event(
+            self.world_id, {"summary": "密室门被打开"}, trigger_day=1
+        )
+        self.sim.advance(self.world_id, 1)
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertIn(event_id, snapshot["active_events"])
+
+        self.sim.resolve_event(self.world_id, event_id, "调查已经结束")
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertNotIn(event_id, snapshot["active_events"])
+
+        # A resolved event scheduled for a future day must never become active later.
+        future_id = self.sim.schedule_event(
+            self.world_id, {"summary": "尚未发生的事件"}, trigger_day=3
+        )
+        self.sim.resolve_event(self.world_id, future_id, "提前取消")
+        self.sim.advance(self.world_id, 2 * 1440)
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertNotIn(future_id, snapshot["active_events"])
+
     def test_world_isolation(self):
         other = self.db.create_world("另一个世界", activate=False)
         self.sim.advance(self.world_id, 60)
