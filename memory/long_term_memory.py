@@ -186,6 +186,80 @@ class LongTermMemory:
             used += len(line)
         return selected
 
+
+    def find_potential_conflicts(
+        self, world_id, title, content="", category="event", limit=8
+    ):
+        """Suggest related memories for review; never changes or archives them."""
+        query = _tokens(str(title or "") + " " + str(content or ""))
+        if not query:
+            return []
+        candidates = []
+        for item in self.list(world_id, include_archived=True):
+            if item["category"] != category:
+                continue
+            existing = _tokens(item["title"] + " " + item["content"])
+            overlap = len(query & existing) / max(1, len(query | existing))
+            title_overlap = len(_tokens(title) & _tokens(item["title"])) / max(
+                1, len(_tokens(title) | _tokens(item["title"]))
+            )
+            score = overlap * 0.7 + title_overlap * 0.3
+            if score >= 0.12:
+                candidates.append((score, item))
+        candidates.sort(key=lambda pair: (-pair[0], pair[1]["updated_at"]), reverse=False)
+        return [
+            {**item, "similarity": round(score, 3)}
+            for score, item in candidates[:max(0, int(limit))]
+        ]
+
+    def supersede(
+        self, world_id, old_memory_ids, title, content, category="event",
+        importance=5, pinned=False, tags=None,
+    ):
+        """Archive explicitly superseded memories and add the replacement atomically.
+
+        Old records remain available in the archive. This operation is explicit:
+        semantic similarity alone never authorizes deletion or replacement.
+        """
+        old_ids = list(dict.fromkeys(str(value) for value in (old_memory_ids or [])))
+        title = str(title or "").strip()
+        content = str(content or "").strip()
+        if not title or not content:
+            raise ValueError("新记忆标题和内容不能为空")
+        if category not in self.CATEGORIES:
+            category = "event"
+        importance = max(1, min(10, int(importance)))
+        clean_tags = [str(value).strip() for value in (tags or []) if str(value).strip()]
+        now = now_iso()
+        memory_id = "mem_" + uuid.uuid4().hex[:12]
+        with self.db.connect() as c:
+            if old_ids:
+                placeholders = ",".join("?" for _ in old_ids)
+                rows = c.execute(
+                    f"SELECT memory_id FROM memory_entries WHERE world_id=? AND memory_id IN ({placeholders})",
+                    [world_id, *old_ids],
+                ).fetchall()
+                found = {row["memory_id"] for row in rows}
+                missing = set(old_ids) - found
+                if missing:
+                    raise ValueError("待替换记忆不存在或不属于当前世界")
+                c.execute(
+                    f"UPDATE memory_entries SET active=0,updated_at=? WHERE world_id=? AND memory_id IN ({placeholders})",
+                    [now, world_id, *old_ids],
+                )
+            c.execute(
+                """INSERT INTO memory_entries
+                (memory_id,world_id,category,title,content,importance,pinned,tags_json,
+                 source_message_ids,source_event_ids,active,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)""",
+                (
+                    memory_id, world_id, category, title, content, importance,
+                    int(bool(pinned)), json.dumps(clean_tags, ensure_ascii=False),
+                    "[]", "[]", now, now,
+                ),
+            )
+        return memory_id
+
     def extract_from_turn(self, api_client, model_config, world_id, dialogue):
         payload = json.dumps(
             {"world_id": world_id, "current_turn_dialogue": dialogue},
