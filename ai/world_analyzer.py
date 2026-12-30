@@ -1,4 +1,5 @@
 import json
+import math
 from ai.json_utils import parse_json_object
 from characters.character_manager import CharacterManager
 from core.world_manager import WorldStateManager
@@ -78,8 +79,11 @@ class WorldAnalyzer:
         for item in data.get('characters',[]):
             if not isinstance(item,dict): continue
             name=str(item.get('name') or '').strip()
-            try: confidence=max(0.0,min(1.0,float(item.get('confidence',0))))
-            except (TypeError,ValueError): confidence=0.0
+            try:
+                raw_confidence = float(item.get("confidence", 0))
+                confidence = max(0.0, min(1.0, raw_confidence)) if math.isfinite(raw_confidence) else 0.0
+            except (TypeError, ValueError, OverflowError):
+                confidence = 0.0
             if not name or confidence<0.7: continue
             item_core=item.get('core') if isinstance(item.get('core'),dict) else {}
             item_dynamic=item.get('dynamic') if isinstance(item.get('dynamic'),dict) else {}
