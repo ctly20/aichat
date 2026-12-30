@@ -296,6 +296,28 @@ class DatabaseIsolationTests(unittest.TestCase):
             {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
         )
 
+    def test_world_import_rejects_invalid_nested_character_types_atomically(self):
+        wid = self.db.active_world()["world_id"]
+        CharacterManager(self.db).create(
+            wid, "异常好感度角色", {"name": "异常好感度角色"},
+            {"affection": 20, "goals": ["正常目标"]},
+        )
+        path = Path(self.tmp.name) / "invalid_character_types.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        row = payload["tables"]["world_characters"][0]
+        dynamic = json.loads(row["dynamic_json"])
+        dynamic["affection"] = "very-high"
+        row["dynamic_json"] = json.dumps(dynamic, ensure_ascii=False)
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "dynamic.affection"):
+            manager.import_world(path, "错误角色字段")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
