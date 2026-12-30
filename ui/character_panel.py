@@ -91,7 +91,16 @@ class CharacterPanel(QWidget):
     def open_relationship_graph(self):
         if not self.world_id:
             return
-        RelationshipGraphDialog(self.db, self.world_id, self).exec()
+        dialog = getattr(self, "_relationship_graph_dialog", None)
+        if dialog is None:
+            dialog = RelationshipGraphDialog(self.db, self.world_id, self)
+            self._relationship_graph_dialog = dialog
+        else:
+            dialog.world_id = self.world_id
+            dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def edit(self,char):
         dialog=CharacterEditor(self.db,self.world_id,char,self)
