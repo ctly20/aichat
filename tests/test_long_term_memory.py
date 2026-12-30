@@ -28,6 +28,24 @@ class LongTermMemoryTests(unittest.TestCase):
         self.memory.add(self.world_id, "秘密", "阁楼藏着一封信。", "secret", 8)
         self.assertEqual(self.memory.list(self.other_world), [])
 
+    def test_memory_list_fields_reject_non_arrays(self):
+        with self.assertRaisesRegex(ValueError, "记忆标签"):
+            self.memory.add(self.world_id, "错误标签", "内容", tags="父亲")
+        with self.assertRaisesRegex(ValueError, "来源消息"):
+            self.memory.add(self.world_id, "错误来源", "内容", source_message_ids="message-id")
+
+    def test_malformed_persisted_memory_lists_do_not_crash_listing(self):
+        memory_id = self.memory.add(self.world_id, "损坏标签", "仍可读取正文")
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE memory_entries SET tags_json=?,source_message_ids=? "
+                "WHERE world_id=? AND memory_id=?",
+                ("{broken", "{}", self.world_id, memory_id),
+            )
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["tags"], [])
+        self.assertEqual(item["source_message_ids"], [])
+
     def test_update_archive_pin_and_delete(self):
         mid = self.memory.add(self.world_id, "旧线索", "花园里有脚印。", "clue")
         self.assertTrue(self.memory.update(self.world_id, mid, pinned=True, active=False))
