@@ -5,6 +5,21 @@ class CharacterManager:
     def __init__(self, db): self.db=db
 
     @staticmethod
+    def _decode_json_object(value):
+        try:
+            decoded = json.loads(value or "{}") if isinstance(value, str) else value
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+        return decoded if isinstance(decoded, dict) else {}
+
+    @staticmethod
+    def _decode_json_value(value, default=None):
+        try:
+            return json.loads(value) if isinstance(value, str) else value
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return default
+
+    @staticmethod
     def _write_history(conn, world_id, field_name, old_value, new_value,
                        source="auto", character_id=None, relationship_id=None, related_character_id=None, source_event_ids=None):
         if old_value == new_value:
@@ -33,7 +48,18 @@ class CharacterManager:
         if not include_ignored: sql+=" AND wc.ignored=0"
         sql+=" ORDER BY wc.last_seen DESC"
         with self.db.connect() as c: rows=c.execute(sql,args).fetchall()
-        return [{**dict(r),"canonical_name":json.loads(r["core_json"]).get("name",r["canonical_name"]),"core":json.loads(r["core_json"]),"dynamic":json.loads(r["dynamic_json"])} for r in rows]
+        result = []
+        for row in rows:
+            core = self._decode_json_object(row["core_json"])
+            dynamic = self._decode_json_object(row["dynamic_json"])
+            name = core.get("name")
+            if not isinstance(name, str) or not name.strip():
+                name = row["canonical_name"]
+            result.append({
+                **dict(row), "canonical_name": name,
+                "core": core, "dynamic": dynamic,
+            })
+        return result
     def update_core(self, world_id, character_id, core, source="manual"):
         with self.db.connect() as c:
             valid=c.execute("SELECT 1 FROM world_characters WHERE world_id=? AND character_id=?",(world_id,character_id)).fetchone()
@@ -443,9 +469,10 @@ class CharacterManager:
         with self.db.connect() as c:
             rows = [dict(row) for row in c.execute(sql, args).fetchall()]
         for row in rows:
-            row["old_value"] = json.loads(row.pop("old_value_json"))
-            row["new_value"] = json.loads(row.pop("new_value_json"))
-            row["source_event_ids"] = json.loads(row.pop("source_event_ids_json") or "[]")
+            row["old_value"] = self._decode_json_value(row.pop("old_value_json"))
+            row["new_value"] = self._decode_json_value(row.pop("new_value_json"))
+            source_ids = self._decode_json_value(row.pop("source_event_ids_json") or "[]", [])
+            row["source_event_ids"] = source_ids if isinstance(source_ids, list) else []
         return rows
 
     @staticmethod
