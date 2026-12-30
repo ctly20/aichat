@@ -82,6 +82,28 @@ class LocalRuntimeAssetTests(unittest.TestCase):
             self.assertTrue(__import__("os").path.samefile(popen.call_args.kwargs["cwd"], executable.parent))
             manager.stop_server()
 
+    def test_stop_server_closes_log_when_process_exits_during_terminate(self):
+        from unittest.mock import MagicMock
+        from ai.local_runtime import LocalRuntimeManager
+
+        class ExitedProcess:
+            def poll(self):
+                return None
+            def terminate(self):
+                raise ProcessLookupError("process already exited")
+            def wait(self, timeout=None):
+                return -1
+
+        manager = LocalRuntimeManager()
+        manager.process = ExitedProcess()
+        manager.current_model_path = "old.gguf"
+        manager.log_handle = MagicMock()
+        manager.stop_server()
+        self.assertIsNone(manager.process)
+        self.assertIsNone(manager.current_model_path)
+        manager.log_handle.close.assert_called_once()
+        self.assertIsNone(manager.log_handle)
+
     def test_manual_runtime_closes_log_when_process_launch_fails(self):
         import tempfile
         from pathlib import Path
