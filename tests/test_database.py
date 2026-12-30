@@ -230,6 +230,17 @@ class DatabaseIsolationTests(unittest.TestCase):
         )
         self.assertFalse(list(Path(self.tmp.name).glob("test.db.restore_*.tmp")))
 
+    def test_failed_world_export_keeps_existing_destination_intact(self):
+        from unittest.mock import patch
+        first=self.db.list_worlds()[0]["world_id"]
+        destination=Path(self.tmp.name)/"existing_world.json"
+        destination.write_text("previous complete export",encoding="utf-8")
+        with patch("core.backup_manager.os.replace",side_effect=OSError("simulated replace failure")):
+            with self.assertRaises(OSError):
+                BackupManager(self.db).export_world(first,destination)
+        self.assertEqual(destination.read_text(encoding="utf-8"),"previous complete export")
+        self.assertEqual(list(Path(self.tmp.name).glob("existing_world.json.*.tmp")),[])
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
