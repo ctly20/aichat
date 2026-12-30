@@ -57,6 +57,27 @@ class LongTermMemoryTests(unittest.TestCase):
         self.assertEqual(item["tags"], [])
         self.assertEqual(item["source_message_ids"], [])
 
+    def test_retrieval_keeps_newer_items_first_when_scores_tie(self):
+        older = self.memory.add(
+            self.world_id, "较早记录", "同等重要的普通记录。", importance=5
+        )
+        newer = self.memory.add(
+            self.world_id, "较新记录", "另一条同等重要的普通记录。", importance=5
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE memory_entries SET updated_at=? WHERE world_id=? AND memory_id=?",
+                ("2024-01-01T00:00:00+00:00", self.world_id, older),
+            )
+            connection.execute(
+                "UPDATE memory_entries SET updated_at=? WHERE world_id=? AND memory_id=?",
+                ("2025-01-01T00:00:00+00:00", self.world_id, newer),
+            )
+
+        result = self.memory.retrieve(self.world_id, query="", limit=2)
+        self.assertIn("较新记录", result[0])
+        self.assertIn("较早记录", result[1])
+
     def test_world_isolation(self):
         self.memory.add(self.world_id, "秘密", "阁楼藏着一封信。", "secret", 8)
         self.assertEqual(self.memory.list(self.other_world), [])
