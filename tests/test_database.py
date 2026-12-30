@@ -318,6 +318,67 @@ class DatabaseIsolationTests(unittest.TestCase):
             {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
         )
 
+    def test_world_import_remaps_rollback_snapshot_event_and_character_ids(self):
+        wid = self.db.active_world()["world_id"]
+        character_id = CharacterManager(self.db).create(
+            wid, "快照角色", {"name": "快照角色"}, {"current_location": "大厅"}
+        )
+        event_id = WorldStateManager(self.db).create_event(
+            wid, {"summary": "快照来源事件", "participants": [character_id]}
+        )
+        summary_id = "sum_snapshot_target"
+        restore_summary_id = "sum_snapshot_restore"
+        with self.db.connect() as connection:
+            connection.execute(
+                "INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) "
+                "VALUES(?,?,?,?,1,?)",
+                (summary_id, wid, "{}", json.dumps([event_id]), "now"),
+            )
+            connection.execute(
+                "INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) "
+                "VALUES(?,?,?,?,1,?)",
+                (restore_summary_id, wid, "{}", json.dumps([event_id]), "now"),
+            )
+        snapshot_data = {
+            "restore_compressed_event_ids": [event_id],
+            "delete_summary_id": summary_id,
+            "restore_summaries": [{
+                "summary_id": restore_summary_id, "summary_json": "{}",
+                "source_event_ids": json.dumps([event_id]), "version": 1,
+                "created_at": "now",
+            }],
+            "world_state": {
+                "active_events": [event_id],
+                "scene_participant_ids": [character_id],
+            },
+        }
+        snapshot_id = MemoryManager(self.db).create_snapshot(
+            wid, "manual_compression_rollback", snapshot_data
+        )
+        path = Path(self.tmp.name) / "snapshot_world.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        imported = manager.import_world(path, "快照导入世界")
+        with self.db.connect() as connection:
+            imported_event = connection.execute(
+                "SELECT event_id FROM world_events WHERE world_id=? AND event_json LIKE '%快照来源事件%'",
+                (imported,),
+            ).fetchone()["event_id"]
+            imported_character = connection.execute(
+                "SELECT character_id FROM world_characters WHERE world_id=? AND canonical_name='快照角色'",
+                (imported,),
+            ).fetchone()["character_id"]
+            imported_snapshot = connection.execute(
+                "SELECT snapshot_json FROM memory_snapshots WHERE world_id=? AND source='manual_compression_rollback'",
+                (imported,),
+            ).fetchone()
+        saved = json.loads(imported_snapshot["snapshot_json"])
+        self.assertEqual(saved["restore_compressed_event_ids"], [imported_event])
+        self.assertEqual(saved["world_state"]["active_events"], [imported_event])
+        self.assertEqual(saved["world_state"]["scene_participant_ids"], [imported_character])
+        self.assertNotEqual(imported_event, event_id)
+        self.assertNotEqual(imported_character, character_id)
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
