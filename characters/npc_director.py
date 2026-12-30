@@ -1,4 +1,5 @@
 """Scene-scoped NPC context and safe state-update helpers."""
+import math
 from characters.character_manager import CharacterManager
 
 
@@ -38,8 +39,12 @@ def _brief_claims(values, limit=2, max_chars=110):
                 continue
             source = labels.get(item.get("source"), "来源未知")
             try:
-                confidence = max(0, min(100, round(float(item.get("confidence", 0.0)) * 100)))
-            except (TypeError, ValueError):
+                raw_confidence = float(item.get("confidence", 0.0))
+                confidence = (
+                    max(0, min(100, round(raw_confidence * 100)))
+                    if math.isfinite(raw_confidence) else 0
+                )
+            except (TypeError, ValueError, OverflowError):
                 confidence = 0
             status = "（已更正）" if item.get("status") == "corrected" else (
                 "（未证实）" if item.get("status") == "unverified" else ""
@@ -148,7 +153,7 @@ class NPCDirector:
         if not isinstance(updates, list):
             return 0
         by_name = {x["canonical_name"].casefold(): x for x in self.characters.list_world(world_id, include_ignored=True)}
-        allowed = {"goals", "current_intention", "knowledge", "current_location", "current_state", "schedule", "faction"}
+        allowed = {"goals", "current_intention", "knowledge", "current_location", "current_state", "schedule", "faction", "autonomy_enabled"}
         changed = 0
         for item in updates:
             if not isinstance(item, dict):
@@ -157,16 +162,50 @@ class NPCDirector:
             if not character or character.get("ignored"):
                 continue
             dynamic = character["dynamic"]
-            manual = set(dynamic.get("_npc_manual_fields", [])) | set(dynamic.get("_manual_fields", []))
+            manual_values = []
+            for lock_field in ("_npc_manual_fields", "_manual_fields"):
+                values = dynamic.get(lock_field, [])
+                if isinstance(values, (list, tuple, set)):
+                    manual_values.extend(value for value in values if isinstance(value, str))
+            manual = set(manual_values)
             fields = {}
             for key in allowed:
                 value = item.get(key)
-                if key not in manual and value not in (None, "", "未知"):
-                    if key in {"goals", "knowledge"}:
-                        if isinstance(value, list):
-                            fields[key] = [str(x).strip()[:300] for x in value[:8] if str(x).strip()]
-                    else:
-                        fields[key] = str(value).strip()[:500]
+                if key in manual or value is None or value == "" or value == "未知":
+                    continue
+                if key in {"goals", "knowledge"}:
+                    if isinstance(value, list):
+                        fields[key] = [
+                            str(x).strip()[:300] for x in value[:8]
+                            if isinstance(x, str) and x.strip()
+                        ]
+                elif key == "schedule":
+                    if isinstance(value, str):
+                        fields[key] = value.strip()[:1000]
+                    elif isinstance(value, list):
+                        entries = []
+                        for entry in value[:24]:
+                            if not isinstance(entry, dict):
+                                continue
+                            try:
+                                hour_text, minute_text = str(entry.get("time", "")).split(":", 1)
+                                hour, minute = int(hour_text), int(minute_text)
+                            except (TypeError, ValueError):
+                                continue
+                            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                                continue
+                            clean = {"time": f"{hour:02d}:{minute:02d}"}
+                            for field in ("location", "activity", "description"):
+                                text = entry.get(field)
+                                if isinstance(text, str) and text.strip():
+                                    clean[field] = text.strip()[:300]
+                            entries.append(clean)
+                        fields[key] = entries
+                elif key == "autonomy_enabled":
+                    if isinstance(value, bool):
+                        fields[key] = value
+                elif isinstance(value, str):
+                    fields[key] = value.strip()[:500]
             if fields:
                 self.characters.update_npc_profile(world_id, character["character_id"], fields, source=source)
                 changed += 1

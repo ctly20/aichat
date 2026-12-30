@@ -1,4 +1,5 @@
 import json
+import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -73,20 +74,26 @@ class CharacterEditor(QDialog):
         core = character["core"]
         dyn = character["dynamic"]
 
-        self.name = QLineEdit(core.get("name", character["canonical_name"]))
+        self.name = QLineEdit(str(core.get("name") or character["canonical_name"]))
         self.description = self._text_edit(
             str(core.get("description", "")),
             "填写人物简介：外貌、背景、经历、核心动机等；此内容会作为手动核心设定保存。",
             min_height=88,
         )
-        self.group = QLineEdit(core.get("group", "未分组"))
+        self.group = QLineEdit(str(core.get("group") or "未分组"))
         self.age = QLineEdit(str(core.get("age", "未知")))
 
         self.affection = QDoubleSpinBox()
         self.affection.setRange(-100, 100)
         self.affection.setDecimals(0)
         self.affection.setSingleStep(1)
-        self.affection.setValue(float(dyn.get("affection", 0) or 0))
+        try:
+            affection_value = float(dyn.get("affection", 0) or 0)
+            if not math.isfinite(affection_value):
+                affection_value = 0
+        except (TypeError, ValueError, OverflowError):
+            affection_value = 0
+        self.affection.setValue(max(-100, min(100, affection_value)))
         self.affection.setToolTip("当前世界中该角色对主角的好感度，范围为 -100 至 100。")
 
         self.opinion = self._text_edit(str(dyn.get("opinion_of_player", "未知")), min_height=68)
@@ -108,9 +115,17 @@ class CharacterEditor(QDialog):
         stages = []
         for row in plugin_rows:
             try:
-                stages.extend(json.loads(row["definition_json"]).get("personality_profiles", []))
+                definition = json.loads(row["definition_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
+            if not isinstance(definition, dict):
+                continue
+            profiles = definition.get("personality_profiles", [])
+            if isinstance(profiles, list):
+                stages.extend(
+                    value.strip()[:100] for value in profiles
+                    if isinstance(value, str) and value.strip()
+                )
         self.stage.addItems(list(dict.fromkeys(stages or [
             "默认", "高好感", "中好感", "低好感", "傲娇", "病娇"
         ])))
@@ -161,6 +176,8 @@ class CharacterEditor(QDialog):
         for row in rows:
             try:
                 event = json.loads(row["event_json"])
+                if not isinstance(event, dict):
+                    continue
                 timeline.append(
                     f'{event.get("time", "未知")} · {event.get("location", "未知")}：'
                     f'{event.get("summary", "")}'
@@ -341,7 +358,14 @@ class CharacterEditor(QDialog):
                     }.get(claim.get("source"), str(claim.get("source") or "来源未知"))
                     confidence = claim.get("confidence")
                     status = " · 已更正" if claim.get("status") == "corrected" else ""
-                    suffix = f" · 可信度 {float(confidence):.0%}" if isinstance(confidence, (int, float)) else ""
+                    try:
+                        numeric_confidence = float(confidence)
+                        suffix = (
+                            f" · 可信度 {max(0.0, min(1.0, numeric_confidence)):.0%}"
+                            if math.isfinite(numeric_confidence) else ""
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        suffix = ""
                     if content:
                         lines.append(f"• {content}（{source}{suffix}{status}）")
                 elif str(claim).strip():
@@ -367,6 +391,8 @@ class CharacterEditor(QDialog):
                 try:
                     event = json.loads(raw)
                 except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                if not isinstance(event, dict):
                     continue
                 event_lines.append(
                     f'{event.get("time", "时间未知")}：{event.get("summary", "相关剧情事件")}'
@@ -399,7 +425,9 @@ class CharacterEditor(QDialog):
                 ).fetchall()
             for row in rows:
                 try:
-                    events[row["event_id"]] = json.loads(row["event_json"])
+                    event = json.loads(row["event_json"])
+                    if isinstance(event, dict):
+                        events[row["event_id"]] = event
                 except (TypeError, ValueError, json.JSONDecodeError):
                     continue
 
