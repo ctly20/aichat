@@ -1,4 +1,5 @@
 import json
+import math
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -169,6 +170,8 @@ class CharacterEditor(QDialog):
         for row in rows:
             try:
                 event = json.loads(row["event_json"])
+                if not isinstance(event, dict):
+                    continue
                 timeline.append(
                     f'{event.get("time", "未知")} · {event.get("location", "未知")}：'
                     f'{event.get("summary", "")}'
@@ -349,7 +352,14 @@ class CharacterEditor(QDialog):
                     }.get(claim.get("source"), str(claim.get("source") or "来源未知"))
                     confidence = claim.get("confidence")
                     status = " · 已更正" if claim.get("status") == "corrected" else ""
-                    suffix = f" · 可信度 {float(confidence):.0%}" if isinstance(confidence, (int, float)) else ""
+                    try:
+                        numeric_confidence = float(confidence)
+                        suffix = (
+                            f" · 可信度 {max(0.0, min(1.0, numeric_confidence)):.0%}"
+                            if math.isfinite(numeric_confidence) else ""
+                        )
+                    except (TypeError, ValueError, OverflowError):
+                        suffix = ""
                     if content:
                         lines.append(f"• {content}（{source}{suffix}{status}）")
                 elif str(claim).strip():
@@ -375,6 +385,8 @@ class CharacterEditor(QDialog):
                 try:
                     event = json.loads(raw)
                 except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+                if not isinstance(event, dict):
                     continue
                 event_lines.append(
                     f'{event.get("time", "时间未知")}：{event.get("summary", "相关剧情事件")}'
@@ -407,7 +419,9 @@ class CharacterEditor(QDialog):
                 ).fetchall()
             for row in rows:
                 try:
-                    events[row["event_id"]] = json.loads(row["event_json"])
+                    event = json.loads(row["event_json"])
+                    if isinstance(event, dict):
+                        events[row["event_id"]] = event
                 except (TypeError, ValueError, json.JSONDecodeError):
                     continue
 
