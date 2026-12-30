@@ -330,6 +330,10 @@ class DatabaseIsolationTests(unittest.TestCase):
         restore_summary_id = "sum_snapshot_restore"
         with self.db.connect() as connection:
             connection.execute(
+                "UPDATE world_events SET compressed=1 WHERE world_id=? AND event_id=?",
+                (wid, event_id),
+            )
+            connection.execute(
                 "INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) "
                 "VALUES(?,?,?,?,1,?)",
                 (summary_id, wid, "{}", json.dumps([event_id]), "now"),
@@ -369,7 +373,7 @@ class DatabaseIsolationTests(unittest.TestCase):
                 (imported,),
             ).fetchone()["character_id"]
             imported_snapshot = connection.execute(
-                "SELECT snapshot_json FROM memory_snapshots WHERE world_id=? AND source='manual_compression_rollback'",
+                "SELECT snapshot_id,snapshot_json FROM memory_snapshots WHERE world_id=? AND source='manual_compression_rollback'",
                 (imported,),
             ).fetchone()
         saved = json.loads(imported_snapshot["snapshot_json"])
@@ -378,6 +382,16 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(saved["world_state"]["scene_participant_ids"], [imported_character])
         self.assertNotEqual(imported_event, event_id)
         self.assertNotEqual(imported_character, character_id)
+        MemoryManager(self.db).restore_snapshot(imported, imported_snapshot["snapshot_id"])
+        with self.db.connect() as connection:
+            compressed = connection.execute(
+                "SELECT compressed FROM world_events WHERE world_id=? AND event_id=?",
+                (imported, imported_event),
+            ).fetchone()["compressed"]
+        self.assertEqual(compressed, 0)
+        restored_state = WorldStateManager(self.db).get_state(imported)
+        self.assertEqual(restored_state["active_events"], [imported_event])
+        self.assertEqual(restored_state["scene_participant_ids"], [imported_character])
 
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
