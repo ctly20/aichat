@@ -170,6 +170,48 @@ class BackupManager:
                 optional_fields=optional_by_table.get(table_name, ()),
             )
 
+        # Validate nested character fields that are consumed directly by Qt widgets
+        # and NPC/world simulation after import.
+        for index, row in enumerate(tables.get("world_characters", [])):
+            core = json.loads(row["core_json"]) if isinstance(row.get("core_json"), str) else row.get("core_json", {})
+            dynamic = json.loads(row["dynamic_json"]) if isinstance(row.get("dynamic_json"), str) else row.get("dynamic_json", {})
+            for field in ("name", "identity", "relationships", "description", "group", "title", "other_settings"):
+                if field in core and not isinstance(core[field], str):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 core.{field} 必须是文本")
+            for field in ("talents", "personality", "motivations", "secrets", "behavior_rules", "aliases"):
+                if field in core and (
+                    not isinstance(core[field], list)
+                    or any(not isinstance(value, str) for value in core[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 core.{field} 必须是字符串数组")
+            affection = dynamic.get("affection")
+            if affection is not None and (
+                not isinstance(affection, (int, float)) or isinstance(affection, bool)
+            ):
+                raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.affection 必须是数字")
+            for field in (
+                "opinion_of_player", "relationship_progress", "current_location",
+                "current_state", "current_intention", "current_personality_stage",
+            ):
+                if field in dynamic and not isinstance(dynamic[field], str):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.{field} 必须是文本")
+            for field in ("injuries", "inventory", "goals", "knowledge"):
+                if field in dynamic and (
+                    not isinstance(dynamic[field], list)
+                    or any(not isinstance(value, str) for value in dynamic[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.{field} 必须是字符串数组")
+            if "schedule" in dynamic and not isinstance(dynamic["schedule"], (str, list)):
+                raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.schedule 格式无效")
+            for field in ("_manual_fields", "_npc_manual_fields"):
+                if field in dynamic and (
+                    not isinstance(dynamic[field], list)
+                    or any(not isinstance(value, str) for value in dynamic[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 {field} 必须是字符串数组")
+            if "autonomy_enabled" in dynamic and not isinstance(dynamic["autonomy_enabled"], bool):
+                raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.autonomy_enabled 必须是布尔值")
+
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
         if not isinstance(payload, dict) or payload.get("format")!="WorldSystemWorldExport":
