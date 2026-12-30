@@ -77,6 +77,24 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_npc_director_keeps_structured_schedule_as_list(self):
+        self.manager.create(
+            self.world_id, "管家", {"name": "管家"},
+            {"schedule": "原始日程"},
+        )
+        changed = NPCDirector(self.db).apply_updates(self.world_id, [{
+            "name": "管家",
+            "schedule": [
+                {"time": "07:30", "location": "厨房", "activity": "准备早餐"},
+                {"time": "invalid", "location": "错误"},
+            ],
+        }])
+        self.assertEqual(changed, 1)
+        item = self.manager.list_world(self.world_id)[0]
+        self.assertEqual(item["dynamic"]["schedule"], [
+            {"time": "07:30", "location": "厨房", "activity": "准备早餐"}
+        ])
+
     def test_affection_is_persisted_in_world_character_dynamic_data(self):
         cid = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, {"affection": 12})
         item = self.manager.list_world(self.world_id)[0]
