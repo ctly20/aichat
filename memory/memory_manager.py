@@ -162,15 +162,18 @@ class ManualCompressor:
         state=self.states.get_state(world_id)
         summary_id="sum_"+uuid.uuid4().hex[:12]
         rollback={"restore_compressed_event_ids":event_ids,"delete_summary_id":summary_id,"world_state":state}
-        from memory.memory_manager import MemoryManager
-        manager=MemoryManager(self.db)
-        before=manager.create_snapshot(world_id,f"{source}_compression_rollback",rollback)
+        before="snap_"+uuid.uuid4().hex[:12]
         job_id="compress_"+uuid.uuid4().hex[:12]
+        now=now_iso()
         with self.db.connect() as c:
+            c.execute(
+                "INSERT INTO memory_snapshots(snapshot_id,world_id,snapshot_json,source,created_at) VALUES(?,?,?,?,?)",
+                (before,world_id,json.dumps(rollback,ensure_ascii=False),f"{source}_compression_rollback",now),
+            )
             c.execute("INSERT INTO compression_jobs(job_id,world_id,status,preview_json,before_snapshot_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-                      (job_id,world_id,f"completed_{source}",json.dumps(summary,ensure_ascii=False),before,now_iso(),now_iso()))
+                      (job_id,world_id,f"completed_{source}",json.dumps(summary,ensure_ascii=False),before,now,now))
             c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,1,?)",
-                      (summary_id,world_id,json.dumps(summary,ensure_ascii=False),json.dumps(event_ids),now_iso()))
+                      (summary_id,world_id,json.dumps(summary,ensure_ascii=False),json.dumps(event_ids),now))
             for eid in event_ids:
                 c.execute("UPDATE world_events SET compressed=1 WHERE world_id=? AND event_id=?",(world_id,eid))
         return {"summary_id":summary_id,"rollback_snapshot_id":before}
