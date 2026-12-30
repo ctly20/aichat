@@ -109,6 +109,24 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(dynamic["current_intention"], "整理书房")
         self.assertIn("current_intention", dynamic["_npc_manual_fields"])
 
+    def test_npc_context_handles_nonfinite_cognition_claim_confidence(self):
+        observer = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        target = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.update_character_cognition(
+            self.world_id, observer, target, awareness="met",
+            known_facts=["在大厅见过"],
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE character_cognition SET facts_json=? "
+                "WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                ('[{"content":"在大厅见过","confidence":Infinity}]',
+                 self.world_id, observer, target),
+            )
+        context = NPCDirector(self.db).build_context(self.world_id)
+        erin = next(item for item in context["npc_cognition"] if item["observer"] == "艾琳")
+        self.assertIn("可信度0%", erin["knows_about"][0]["known_facts"][0])
+
     def test_npc_director_keeps_structured_schedule_as_list(self):
         self.manager.create(
             self.world_id, "管家", {"name": "管家"},
