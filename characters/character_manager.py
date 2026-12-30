@@ -343,11 +343,30 @@ class CharacterManager:
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
                          description="", strength=0, status="active", source="manual", source_event_ids=None):
-        relation_type=str(relation_type or "").strip()
-        if not relation_type: raise ValueError("关系类型不能为空")
+        if not isinstance(relation_type, str) or not relation_type.strip():
+            raise ValueError("关系类型不能为空")
+        relation_type = relation_type.strip()[:80]
         if from_character_id==to_character_id: raise ValueError("角色不能与自己建立关系")
-        try: strength=max(-100,min(100,int(strength)))
-        except (TypeError,ValueError): raise ValueError("关系强度必须为 -100 到 100 的整数")
+        try:
+            if isinstance(strength, bool):
+                raise ValueError
+            numeric_strength = float(strength)
+            if not math.isfinite(numeric_strength):
+                raise ValueError
+            strength = max(-100, min(100, int(numeric_strength)))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("关系强度必须为 -100 到 100 的有限数值")
+        description = description.strip()[:1000] if isinstance(description, str) else ""
+        status = status.strip()[:40] if isinstance(status, str) and status.strip() else "active"
+        if source not in ("manual", "auto", "plugin"):
+            raise ValueError("关系来源无效")
+        if source_event_ids is not None:
+            if not isinstance(source_event_ids, (list, tuple, set)):
+                raise ValueError("来源事件 ID 必须是数组")
+            source_event_ids = [
+                value for value in source_event_ids
+                if isinstance(value, str) and value
+            ][:100]
         now=now_iso()
         with self.db.connect() as c:
             valid=c.execute("""SELECT COUNT(*) n FROM world_characters
