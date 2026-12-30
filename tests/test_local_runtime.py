@@ -46,6 +46,21 @@ class LocalRuntimeAssetTests(unittest.TestCase):
         self.assertIn("runtime_mode", parameters)
         self.assertIn("executable_path", parameters)
 
+    def test_external_runtime_does_not_require_local_gguf_file(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from ai.local_runtime import LocalRuntimeManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = LocalRuntimeManager(root=Path(directory) / "runtime")
+            with patch.object(manager, "_health", return_value=True):
+                url, message = manager.start_server(
+                    "", "externally-loaded-model", runtime_mode="external", port=19930
+                )
+            self.assertEqual(url, "http://127.0.0.1:19930")
+            self.assertIn("外部", message)
+
     def test_manual_runtime_creates_log_directory_before_startup(self):
         import tempfile
         from pathlib import Path
