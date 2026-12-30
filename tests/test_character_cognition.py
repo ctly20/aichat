@@ -95,9 +95,20 @@ class CharacterCognitionTests(unittest.TestCase):
         self.assertEqual(belief["content"], "角色B是城堡的主人")
         self.assertEqual(belief["status"], "corrected")
 
-    def test_analyzer_updates_only_observer_direction(self):
+    def test_analyzer_updates_only_observer_direction_and_corrects_old_beliefs(self):
+        old_belief = "角色A是地下室仪式的主持者"
+        self.manager.update_character_cognition(
+            self.world_id, self.c, self.a, awareness="heard_of",
+            beliefs=[{"content": old_belief, "source": "rumor",
+                      "confidence": 0.9, "status": "current"}],
+            source="auto", confidence=0.8,
+        )
+
         class FakeAPI:
+            known_cognition = None
+
             def chat(self, *args, **kwargs):
+                self.known_cognition = json.loads(args[1][-1]["content"]).get("known_cognition")
                 return json.dumps({
                     "characters": [],
                     "relationships": [],
@@ -118,14 +129,21 @@ class CharacterCognitionTests(unittest.TestCase):
                             "content": "角色A居住在庄园",
                             "source": "player_told", "confidence": 0.95,
                         }],
-                        "beliefs": [],
+                        "beliefs": [{
+                            "content": old_belief, "source": "rumor",
+                            "confidence": 0.1, "status": "corrected",
+                        }],
                         "confidence": 0.95,
                     }],
                 }, ensure_ascii=False)
         from ai.world_analyzer import WorldAnalyzer
-        WorldAnalyzer(self.db, FakeAPI(), {"model_id": "fake"}).analyze(
-            self.world_id, "玩家写信告诉角色C有关角色A的事情"
+        api = FakeAPI()
+        WorldAnalyzer(self.db, api, {"model_id": "fake"}).analyze(
+            self.world_id, "玩家写信告诉角色C有关角色A的事情，并澄清旧传闻不正确"
         )
+        self.assertTrue(api.known_cognition)
+        self.assertEqual(api.known_cognition[0]["observer"], "角色C")
+        self.assertEqual(api.known_cognition[0]["beliefs"][0]["content"], old_belief)
         c_view = {
             row["target_character_id"]: row
             for row in self.manager.list_character_cognitions(self.world_id, self.c)
@@ -135,6 +153,7 @@ class CharacterCognitionTests(unittest.TestCase):
             for row in self.manager.list_character_cognitions(self.world_id, self.a)
         }
         self.assertEqual(c_view[self.a]["awareness"], "heard_of")
+        self.assertEqual(c_view[self.a]["beliefs"][0]["status"], "corrected")
         self.assertEqual(a_view[self.c]["awareness"], "unknown")
 
     def test_cognition_is_world_scoped_and_duplicate_merge_preserves_direction(self):
