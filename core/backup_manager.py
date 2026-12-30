@@ -214,7 +214,10 @@ class BackupManager:
             if not isinstance(state_changes, list) or any(not isinstance(value, dict) for value in state_changes):
                 raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 state_changes 必须是对象数组")
             hooks = event.get("unresolved_hooks", [])
-            if not isinstance(hooks, list) or any(not isinstance(value, str) for value in hooks):
+            if hooks is None:
+                event["unresolved_hooks"] = []
+                row["event_json"] = json.dumps(event, ensure_ascii=False)
+            elif not isinstance(hooks, list) or any(not isinstance(value, str) for value in hooks):
                 raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 unresolved_hooks 必须是字符串数组")
 
         for index, row in enumerate(tables.get("world_states", [])):
