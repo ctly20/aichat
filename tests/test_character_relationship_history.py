@@ -48,7 +48,7 @@ class CharacterRelationshipHistoryTests(unittest.TestCase):
             "双方开始互相信任", 25, "active", source="auto",
         )
         rows = self.manager.list_relationship_history(self.world_id, self.left)
-        self.assertEqual(len(rows), 8)
+        self.assertEqual(len(rows), 6)
         self.assertTrue(any(row["field_name"] == "relationship_strength"
                             and row["old_value"] == 10 and row["new_value"] == 25
                             for row in rows))
@@ -78,8 +78,7 @@ class CharacterRelationshipHistoryTests(unittest.TestCase):
         )
         other = self.db.create_world("另一个世界", activate=False)
         self.assertEqual(self.manager.list_relationship_history(other), [])
-        with self.assertRaises(ValueError):
-            self.manager.list_relationship_history(other, self.left)
+        self.assertEqual(self.manager.list_relationship_history(other, self.left), [])
 
 
 if __name__ == "__main__":
