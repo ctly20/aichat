@@ -5,6 +5,7 @@ import shutil
 import socket
 import subprocess
 import time
+import uuid
 import urllib.error
 import urllib.request
 import zipfile
@@ -84,6 +85,25 @@ class LocalRuntimeManager:
                     return server, flavor
         return None
 
+    @staticmethod
+    def _promote_staged_runtime(staging, target):
+        """Replace a runtime only after staging is complete, restoring it on failure."""
+        staging = Path(staging)
+        target = Path(target)
+        backup = target.with_name(target.name + ".previous-" + uuid.uuid4().hex)
+        had_target = target.exists()
+        if had_target:
+            target.replace(backup)
+        try:
+            staging.replace(target)
+        except Exception:
+            if had_target and backup.exists() and not target.exists():
+                backup.replace(target)
+            raise
+        else:
+            if backup.exists():
+                shutil.rmtree(backup, ignore_errors=True)
+
     def _download_runtime(self, backend="cpu"):
         installed = self._find_installed_runtime(backend)
         if installed:
@@ -100,18 +120,17 @@ class LocalRuntimeManager:
         self.root.mkdir(parents=True, exist_ok=True)
         archives = []
         try:
-            staging = target.with_name(target.name + ".extracting")
-            if staging.exists():
-                shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir(parents=True, exist_ok=True)
+            staging = target.with_name(target.name + "." + uuid.uuid4().hex + ".extracting")
+            staging.mkdir(parents=True, exist_ok=False)
             for download_asset in assets:
-                archive = self.root / f"{tag}-{download_asset['name']}"
+                archive = self.root / f"{tag}-{uuid.uuid4().hex}-{download_asset['name']}"
+                # Track the destination before opening it so interrupted downloads are cleaned up too.
+                archives.append(archive)
                 req = urllib.request.Request(download_asset["browser_download_url"], headers={"User-Agent": USER_AGENT})
                 with urllib.request.urlopen(req, timeout=180) as response, archive.open("wb") as output:
                     shutil.copyfileobj(response, output)
                 if archive.stat().st_size < 1024:
                     raise RuntimeErrorDetail(f"下载的运行组件不完整：{download_asset['name']}")
-                archives.append(archive)
                 with zipfile.ZipFile(archive) as bundle:
                     root_resolved = staging.resolve()
                     for member in bundle.infolist():
@@ -123,9 +142,7 @@ class LocalRuntimeManager:
             if not server:
                 raise RuntimeErrorDetail("运行包中没有找到 llama-server.exe。")
             (staging / "runtime.complete").write_text(tag, encoding="utf-8")
-            if target.exists():
-                shutil.rmtree(target, ignore_errors=True)
-            staging.replace(target)
+            self._promote_staged_runtime(staging, target)
             for archive in archives:
                 archive.unlink(missing_ok=True)
             server = self._find_server(target)
@@ -133,6 +150,8 @@ class LocalRuntimeManager:
         except Exception as exc:
             for archive in archives:
                 archive.unlink(missing_ok=True)
+            if "staging" in locals() and staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
             raise RuntimeErrorDetail(f"下载或安装 llama.cpp 运行环境失败：{exc}") from exc
 
     @staticmethod
