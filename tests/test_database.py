@@ -262,6 +262,40 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(row["rule_type"],"soft")
         packet=ContextBuilder(self.db).build(imported,8192,1024,memory_query="异常类型规则")
         self.assertIn("异常类型规则",packet["sections"]["soft_lore"])
+    def test_world_import_rejects_malformed_character_and_memory_json_atomically(self):
+        from memory.long_term_memory import LongTermMemory
+
+        wid = self.db.active_world()["world_id"]
+        CharacterManager(self.db).create(
+            wid, "导入校验角色", {"name": "导入校验角色"}, {"current_state": "正常"}
+        )
+        LongTermMemory(self.db).add(
+            wid, "导入校验记忆", "记忆内容", tags=["测试"]
+        )
+        path = Path(self.tmp.name) / "malformed_json_world.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["world_characters"][0]["dynamic_json"] = "{broken"
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "dynamic_json"):
+            manager.import_world(path, "损坏角色数据")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
+        manager.export_world(wid, path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["memory_entries"][0]["tags_json"] = "not-json"
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "tags_json"):
+            manager.import_world(path, "损坏记忆数据")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
