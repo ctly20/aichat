@@ -46,5 +46,73 @@ class LocalRuntimeAssetTests(unittest.TestCase):
         self.assertIn("runtime_mode", parameters)
         self.assertIn("executable_path", parameters)
 
+    def test_manual_runtime_creates_log_directory_before_startup(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch, MagicMock
+        from ai.local_runtime import LocalRuntimeManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "not-created-yet" / "runtime"
+            model = Path(directory) / "test.gguf"
+            model.write_bytes(b"GGUF")
+            executable = Path(directory) / "manual" / "llama-server.exe"
+            executable.parent.mkdir()
+            executable.write_bytes(b"exe")
+            manager = LocalRuntimeManager(root=root)
+            process = MagicMock()
+            process.poll.return_value = None
+            recommendation = {
+                "backend": "cpu",
+                "context_window": 4096,
+                "gpu_layers": 0,
+                "reason": "测试配置",
+            }
+            with patch("ai.local_runtime.detect_hardware", return_value={}), \
+                 patch("ai.local_runtime.recommend_runtime", return_value=recommendation), \
+                 patch.object(manager, "_health", side_effect=[False, True]), \
+                 patch.object(manager, "_port_available", return_value=True), \
+                 patch("ai.local_runtime.subprocess.Popen", return_value=process) as popen:
+                url, _ = manager.start_server(
+                    model, "test-model", runtime_mode="manual",
+                    executable_path=str(executable), port=19931,
+                )
+            self.assertEqual(url, "http://127.0.0.1:19931")
+            self.assertTrue((root / "llama-server.log").is_file())
+            self.assertEqual(popen.call_args.kwargs["cwd"], str(executable.parent))
+            manager.stop_server()
+
+    def test_manual_runtime_closes_log_when_process_launch_fails(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from ai.local_runtime import LocalRuntimeManager, RuntimeErrorDetail
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runtime"
+            model = Path(directory) / "test.gguf"
+            model.write_bytes(b"GGUF")
+            executable = Path(directory) / "llama-server.exe"
+            executable.write_bytes(b"exe")
+            manager = LocalRuntimeManager(root=root)
+            recommendation = {
+                "backend": "cpu",
+                "context_window": 4096,
+                "gpu_layers": 0,
+                "reason": "测试配置",
+            }
+            with patch("ai.local_runtime.detect_hardware", return_value={}), \
+                 patch("ai.local_runtime.recommend_runtime", return_value=recommendation), \
+                 patch.object(manager, "_health", return_value=False), \
+                 patch.object(manager, "_port_available", return_value=True), \
+                 patch("ai.local_runtime.subprocess.Popen", side_effect=OSError("launch failed")):
+                with self.assertRaises(RuntimeErrorDetail):
+                    manager.start_server(
+                        model, "test-model", runtime_mode="manual",
+                        executable_path=str(executable), port=19932,
+                    )
+            self.assertTrue((root / "llama-server.log").is_file())
+            self.assertIsNone(manager.log_handle)
+
 if __name__ == "__main__":
     unittest.main()
