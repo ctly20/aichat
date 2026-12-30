@@ -229,7 +229,11 @@ class LocalRuntimeManager:
                 "--n-gpu-layers", str(recommendation["gpu_layers"] if active_backend == backend else (99 if use_gpu else 0)),
             ]
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            log = None
             try:
+                # Manual llama-server paths may be outside the managed runtime
+                # directory. Always prepare the log directory before opening it.
+                log_path.parent.mkdir(parents=True, exist_ok=True)
                 log = open(log_path, "a", encoding="utf-8", errors="replace")
                 process = subprocess.Popen(command, cwd=str(executable.parent),
                     stdout=log, stderr=subprocess.STDOUT, creationflags=flags)
@@ -259,7 +263,13 @@ class LocalRuntimeManager:
                     except subprocess.TimeoutExpired:
                         process.kill()
                 log.close()
+                log = None
             except Exception as exc:
+                if log is not None:
+                    try:
+                        log.close()
+                    except Exception:
+                        pass
                 last_error = str(exc)
             if use_gpu:
                 next_backend = "vulkan" if active_backend == "cuda" and self._has_vulkan() else "cpu"
