@@ -11,11 +11,11 @@ class CharacterManager:
             return False
         conn.execute(
             """INSERT INTO character_relationship_history
-            (history_id,world_id,character_id,relationship_id,field_name,
+            (history_id,world_id,character_id,relationship_id,related_character_id,field_name,
              old_value_json,new_value_json,source,created_at,source_event_ids_json)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             ("relhist_" + uuid.uuid4().hex[:12], world_id, character_id,
-             relationship_id, field_name, json.dumps(old_value, ensure_ascii=False),
+             relationship_id, related_character_id, field_name, json.dumps(old_value, ensure_ascii=False),
              json.dumps(new_value, ensure_ascii=False), str(source or "auto"), now_iso(),
              json.dumps(list(source_event_ids or []), ensure_ascii=False)),
         )
@@ -339,8 +339,8 @@ class CharacterManager:
         sql = "SELECT * FROM character_relationship_history WHERE world_id=?"
         args = [world_id]
         if character_id:
-            sql += " AND character_id=?"
-            args.append(character_id)
+            sql += " AND (character_id=? OR related_character_id=?)"
+            args.extend([character_id, character_id])
         sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
         args.append(max(1, min(500, int(limit))))
         with self.db.connect() as c:
