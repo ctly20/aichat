@@ -362,6 +362,10 @@ class DatabaseIsolationTests(unittest.TestCase):
         )
         with self.db.connect() as c:
             c.execute(
+                "INSERT INTO world_states(world_id,state_json,version,updated_at) VALUES(?,?,1,?)",
+                (wid, json.dumps({}), "now"),
+            )
+            c.execute(
                 "UPDATE world_events SET event_json=? WHERE world_id=? AND event_id=?",
                 (json.dumps({"event_id":event_id,"participants":[character_id,"ghost_character"],
                     "state_changes":[{"character_id":"ghost_character","field":"affection","value":99}]}),
