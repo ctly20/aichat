@@ -77,6 +77,18 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_manual_npc_update_recovers_from_malformed_lock_metadata(self):
+        cid = self.manager.create(
+            self.world_id, "女仆", {"name": "女仆"},
+            {"_npc_manual_fields": [{"invalid": "lock"}]},
+        )
+        self.manager.update_npc_profile(
+            self.world_id, cid, {"current_intention": "整理书房"}, source="manual"
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["current_intention"], "整理书房")
+        self.assertIn("current_intention", dynamic["_npc_manual_fields"])
+
     def test_npc_director_keeps_structured_schedule_as_list(self):
         self.manager.create(
             self.world_id, "管家", {"name": "管家"},
