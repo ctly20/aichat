@@ -113,6 +113,31 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertIn("npc_agency", packet["sections"])
         self.assertIn("艾琳", packet["sections"]["npc_agency"])
 
+    def test_auto_npc_updates_can_toggle_autonomy_with_boolean_values(self):
+        cid = self.manager.create(
+            self.world_id, "管家", {"name": "管家"}, {"autonomy_enabled": True}
+        )
+        changed = NPCDirector(self.db).apply_updates(
+            self.world_id, [{"name": "管家", "autonomy_enabled": False}]
+        )
+        self.assertEqual(changed, 1)
+        item = next(
+            x for x in self.manager.list_world(self.world_id)
+            if x["character_id"] == cid
+        )
+        self.assertFalse(item["dynamic"]["autonomy_enabled"])
+
+        # Non-boolean model output must not silently change the setting.
+        changed = NPCDirector(self.db).apply_updates(
+            self.world_id, [{"name": "管家", "autonomy_enabled": "false"}]
+        )
+        self.assertEqual(changed, 0)
+        item = next(
+            x for x in self.manager.list_world(self.world_id)
+            if x["character_id"] == cid
+        )
+        self.assertFalse(item["dynamic"]["autonomy_enabled"])
+
     def test_manual_npc_fields_are_protected_from_auto_updates(self):
         cid = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, {"goals": ["手动目标"]})
         self.manager.update_npc_profile(self.world_id, cid, {"goals": ["手动目标"], "current_intention": "守门"})
