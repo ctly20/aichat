@@ -39,7 +39,7 @@ class WorldAnalyzer:
             cognition_rows = c.execute(
                 """SELECT observer_character_id,target_character_id,awareness,beliefs_json
                    FROM character_cognition WHERE world_id=?
-                   ORDER BY updated_at DESC LIMIT 160""",
+                   ORDER BY updated_at DESC LIMIT 80""",
                 (world_id,),
             ).fetchall()
         for row in cognition_rows:
@@ -52,8 +52,8 @@ class WorldAnalyzer:
             except (TypeError, ValueError, json.JSONDecodeError):
                 beliefs = []
             brief_beliefs = [
-                {"content": str(item.get("content", ""))[:180], "status": item.get("status", "current")}
-                for item in beliefs[:4] if isinstance(item, dict) and item.get("content")
+                {"content": str(item.get("content", ""))[:120], "status": item.get("status", "current")}
+                for item in beliefs[:2] if isinstance(item, dict) and item.get("content")
             ]
             if brief_beliefs:
                 known_cognition.append({
