@@ -265,18 +265,35 @@ class CharacterManager:
             if priority.get(remove_core.get("source_priority","auto"),1)>priority.get(keep_core.get("source_priority","auto"),1):
                 keep_core["source_priority"]=remove_core.get("source_priority","auto")
             keep_dynamic=self._decode_json_object(keep["dynamic_json"]); remove_dynamic=self._decode_json_object(remove["dynamic_json"])
-            keep_locks=set(keep_dynamic.get("_manual_fields",[])); remove_locks=set(remove_dynamic.get("_manual_fields",[]))
+            def lock_values(dynamic, field):
+                values = dynamic.get(field, [])
+                if not isinstance(values, (list, tuple, set)):
+                    return set()
+                return {value for value in values if isinstance(value, str)}
+            keep_manual_locks = lock_values(keep_dynamic, "_manual_fields")
+            remove_manual_locks = lock_values(remove_dynamic, "_manual_fields")
+            keep_npc_locks = lock_values(keep_dynamic, "_npc_manual_fields")
+            remove_npc_locks = lock_values(remove_dynamic, "_npc_manual_fields")
+            keep_locks = keep_manual_locks | keep_npc_locks
+            remove_locks = remove_manual_locks | remove_npc_locks
+            excluded_dynamic_fields = {
+                "_manual_fields", "_npc_manual_fields", "manual_experiences",
+                "recent_experiences", "inventory", "injuries",
+            }
             for key,value in remove_dynamic.items():
-                if key not in ("_manual_fields","manual_experiences","recent_experiences","inventory","injuries") and key in remove_locks and key not in keep_locks:
+                if key in excluded_dynamic_fields:
+                    continue
+                if key in remove_locks and key not in keep_locks:
                     keep_dynamic[key]=value
-                elif key not in ("_manual_fields","manual_experiences","recent_experiences","inventory","injuries") and keep_dynamic.get(key) in (None,"","未知"):
+                elif keep_dynamic.get(key) in (None,"","未知"):
                     keep_dynamic[key]=value
             for key in ("manual_experiences","recent_experiences","inventory","injuries"):
                 left=keep_dynamic.get(key,[]) or []; right=remove_dynamic.get(key,[]) or []
                 if not isinstance(left,list): left=[left]
                 if not isinstance(right,list): right=[right]
                 keep_dynamic[key]=list(dict.fromkeys(left+right))
-            keep_dynamic["_manual_fields"]=sorted(keep_locks|remove_locks)
+            keep_dynamic["_manual_fields"]=sorted(keep_manual_locks|remove_manual_locks)
+            keep_dynamic["_npc_manual_fields"]=sorted(keep_npc_locks|remove_npc_locks)
             c.execute("UPDATE world_characters SET core_json=?,dynamic_json=? WHERE world_id=? AND character_id=?",
                       (json.dumps(keep_core,ensure_ascii=False),json.dumps(keep_dynamic,ensure_ascii=False),world_id,keep_id))
             c.execute("INSERT OR IGNORE INTO character_events(world_id,character_id,event_id) SELECT world_id,?,event_id FROM character_events WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
