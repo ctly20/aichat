@@ -32,6 +32,19 @@ class CharacterNPCSystemTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.manager.set_relationship(other, a, b, "朋友")
 
+    def test_npc_cognition_rejects_nonfinite_confidence_values(self):
+        a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
+        self.manager.update_character_cognition(
+            self.world_id, a, b,
+            awareness="met",
+            known_facts=[{"content": "在大厅见过", "confidence": float("inf")}],
+            confidence=float("inf"),
+        )
+        record = self.manager.list_cognition_records(self.world_id)[0]
+        self.assertEqual(record["confidence"], 0.0)
+        self.assertEqual(record["known_facts"][0]["confidence"], 0.5)
+
     def test_relationship_strength_rejects_nonfinite_and_boolean_values(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
