@@ -116,6 +116,27 @@ class DatabaseIsolationTests(unittest.TestCase):
         with self.db.connect() as c:
             self.assertEqual(c.execute("SELECT compressed FROM world_events WHERE event_id=?",(ids[0],)).fetchone()["compressed"],0)
 
+    def test_failed_world_import_rolls_back_new_world_and_active_world(self):
+        wid=self.db.active_world()["world_id"]
+        before_worlds={row["world_id"] for row in self.db.list_worlds()}
+        payload={
+            "format":"WorldSystemWorldExport",
+            "version":1,
+            "world":{"name":"损坏导入"},
+            "tables":{
+                # Missing required chat-session fields forces an insert failure
+                # after the destination world has been created.
+                "chat_sessions":[{"session_id":"broken_session"}]
+            },
+        }
+        path=Path(self.tmp.name)/"broken_world.json"
+        path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+        with self.assertRaises((KeyError,TypeError)):
+            BackupManager(self.db).import_world(path)
+        after_worlds={row["world_id"] for row in self.db.list_worlds()}
+        self.assertEqual(after_worlds,before_worlds)
+        self.assertEqual(self.db.active_world()["world_id"],wid)
+
     def test_plugin_card_and_instance_export_import(self):
         wid=self.db.list_worlds()[0]["world_id"]
         manager=PluginManager(self.db)
