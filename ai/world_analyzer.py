@@ -44,15 +44,15 @@ class WorldAnalyzer:
         return core
 
     @classmethod
-    def _sanitize_character_dynamic(cls, raw):
+    def _sanitize_character_dynamic(cls, raw, include_defaults=False):
         raw = raw if isinstance(raw, dict) else {}
-        dynamic = {
+        dynamic = ({
             "affection": 0, "opinion_of_player": "未知",
             "relationship_progress": "未知", "current_location": "未知",
             "current_state": "未知", "current_personality_stage": "默认",
             "injuries": [], "inventory": [], "goals": [], "knowledge": [],
             "current_intention": "未知", "schedule": "未知",
-        }
+        } if include_defaults else {})
         affection = raw.get("affection")
         if isinstance(affection, (int, float)) and not isinstance(affection, bool):
             dynamic["affection"] = max(-100, min(100, int(affection)))
@@ -64,7 +64,8 @@ class WorldAnalyzer:
             if isinstance(value, str) and value.strip():
                 dynamic[field] = value.strip()[:1000]
         for field in ("injuries", "inventory", "goals", "knowledge"):
-            dynamic[field] = cls._clean_text_list(raw.get(field))
+            if field in raw:
+                dynamic[field] = cls._clean_text_list(raw[field])
         schedule = raw.get("schedule")
         if isinstance(schedule, str):
             dynamic["schedule"] = schedule.strip()[:1000] or "未知"
