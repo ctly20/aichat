@@ -38,6 +38,53 @@ PRESETS = {
     "llama-box": ("http://127.0.0.1:8080/v1", "local_llama_box"),
 }
 
+
+def parse_imported_model_configs(data, local_only=False):
+    """Validate an entire model-config import before any records are persisted."""
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        raise ValueError("配置文件必须是对象或对象数组")
+    parsed = []
+    for index, item in enumerate(data):
+        if not isinstance(item, dict):
+            raise ValueError(f"第 {index + 1} 条模型配置必须是对象")
+        provider = item.get("provider", "local_openai_compatible" if item.get("local") else "openai_compatible")
+        cfg = {
+            "display_name": item.get("display_name") or item.get("name"),
+            "provider": provider,
+            "base_url": item.get("base_url"),
+            "model_id": item.get("model_id") or item.get("model"),
+            "enabled": item.get("enabled", True),
+            "is_default": item.get("is_default", False),
+            "temperature": item.get("temperature", 0.8),
+            "max_output_tokens": item.get("max_output_tokens", 2048),
+            "context_window": item.get("context_window", 8192),
+            "system_prompt": item.get("system_prompt", ""),
+        }
+        if not cfg["display_name"] or not cfg["base_url"] or not cfg["model_id"]:
+            continue
+        if not isinstance(provider, str):
+            raise ValueError(f"第 {index + 1} 条模型配置的服务类型无效")
+        if local_only and not provider.startswith("local_"):
+            continue
+        try:
+            cfg["temperature"] = float(cfg["temperature"])
+            cfg["max_output_tokens"] = int(cfg["max_output_tokens"])
+            cfg["context_window"] = int(cfg["context_window"])
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"第 {index + 1} 条模型配置的数值参数无效") from exc
+        if (not 0 <= cfg["temperature"] <= 2 or cfg["context_window"] < 1024
+                or cfg["max_output_tokens"] < 1
+                or cfg["max_output_tokens"] >= cfg["context_window"]):
+            raise ValueError(f"第 {index + 1} 条模型配置的温度或 Token 参数超出范围")
+        if not isinstance(cfg["base_url"], str) or not cfg["base_url"].strip():
+            raise ValueError(f"第 {index + 1} 条模型配置的 Base URL 无效")
+        if not isinstance(cfg["system_prompt"], str):
+            raise ValueError(f"第 {index + 1} 条模型配置的系统提示词必须是文本")
+        parsed.append((cfg, str(item.get("api_key") or "")))
+    return parsed
+
 class TestWorker(QThread):
     finished_text = Signal(str)
     failed = Signal(str)
@@ -212,21 +259,13 @@ class ModelDialog(QDialog):
         if not path: return
         try:
             data=json.loads(Path(path).read_text(encoding="utf-8-sig"))
-            if isinstance(data,dict): data=[data]
-            if not isinstance(data,list): raise ValueError("配置文件必须是对象或对象数组")
-            imported=0
-            for item in data:
-                cfg={"display_name":item.get("display_name") or item.get("name"),
-                     "provider":item.get("provider","local_openai_compatible" if item.get("local") else "openai_compatible"),
-                     "base_url":item.get("base_url"),"model_id":item.get("model_id") or item.get("model"),
-                     "enabled":item.get("enabled",True),"is_default":item.get("is_default",False),
-                     "temperature":item.get("temperature",0.8),"max_output_tokens":item.get("max_output_tokens",2048),
-                     "context_window":item.get("context_window",8192),"system_prompt":item.get("system_prompt","")}
-                if not cfg["display_name"] or not cfg["base_url"] or not cfg["model_id"]: continue
-                if self.local_only and not cfg["provider"].startswith("local_"): continue
-                mid=self.db.save_model_config(cfg)
-                if item.get("api_key"): self.secret_store.set_secret(mid,item["api_key"])
-                imported+=1
+            parsed = parse_imported_model_configs(data, self.local_only)
+            imported = 0
+            for cfg, api_key in parsed:
+                mid = self.db.save_model_config(cfg)
+                if api_key:
+                    self.secret_store.set_secret(mid, api_key)
+                imported += 1
             self.refresh(); QMessageBox.information(self,"导入完成",f"成功导入 {imported} 个模型配置。")
         except Exception as e: QMessageBox.warning(self,"导入失败",str(e))
 
