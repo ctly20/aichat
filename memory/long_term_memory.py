@@ -80,7 +80,7 @@ class LongTermMemory:
     ):
         title = str(title or "").strip()
         content = str(content or "").strip()
-        category = category if category in self.CATEGORIES else "event"
+        category = category if isinstance(category, str) and category in self.CATEGORIES else "event"
         if not title or not content:
             raise ValueError("记忆标题和内容不能为空")
         importance = max(1, min(10, int(importance)))
@@ -122,7 +122,9 @@ class LongTermMemory:
         values = {key: value for key, value in changes.items() if key in allowed}
         if not values:
             return False
-        if "category" in values and values["category"] not in self.CATEGORIES:
+        if "category" in values and (
+            not isinstance(values["category"], str) or values["category"] not in self.CATEGORIES
+        ):
             values["category"] = "event"
         if "title" in values:
             values["title"] = str(values["title"]).strip()
