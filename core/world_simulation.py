@@ -55,13 +55,18 @@ class WorldSimulation:
     def get_snapshot(self, world_id):
         state = self.states.get_state(world_id)
         clock = self._clock(state)
+        weather = state.get("weather", dict(DEFAULT_STATE["weather"]))
+        if not isinstance(weather, dict):
+            weather = dict(DEFAULT_STATE["weather"])
+        active_events = state.get("active_events", [])
+        unresolved_hooks = state.get("unresolved_hooks", [])
         return {
             "clock": {**clock, "display": self._time_text(clock)},
-            "weather": state.get("weather", dict(DEFAULT_STATE["weather"])),
-            "current_location": state.get("current_location", "未知"),
-            "current_scene": state.get("current_scene", "未知"),
-            "active_events": state.get("active_events", []),
-            "unresolved_hooks": state.get("unresolved_hooks", [])
+            "weather": weather,
+            "current_location": str(state.get("current_location") or "未知"),
+            "current_scene": str(state.get("current_scene") or "未知"),
+            "active_events": active_events if isinstance(active_events, list) else [],
+            "unresolved_hooks": unresolved_hooks if isinstance(unresolved_hooks, list) else [],
         }
 
     def configure(self, world_id, *, minutes_per_turn=None, paused=None, calendar=None):
@@ -215,6 +220,8 @@ class WorldSimulation:
         if due:
             state = self.states.get_state(world_id)
             active = state.get("active_events", [])
+            if not isinstance(active, list):
+                active = []
             for event_id in due:
                 if event_id not in active: active.append(event_id)
             state["active_events"] = active[-50:]
@@ -248,7 +255,12 @@ class WorldSimulation:
             if not candidates: continue
             _, selected = max(candidates, key=lambda pair: pair[0])
             dynamic = item["dynamic"]
-            manual = set(dynamic.get("_manual_fields", [])) | set(dynamic.get("_npc_manual_fields", []))
+            manual_values = []
+            for field in ("_manual_fields", "_npc_manual_fields"):
+                values = dynamic.get(field, [])
+                if isinstance(values, (list, tuple, set)):
+                    manual_values.extend(value for value in values if isinstance(value, str))
+            manual = set(manual_values)
             if "current_location" not in manual and selected.get("location"):
                 dynamic["current_location"] = str(selected["location"])[:200]
             if "current_intention" not in manual and selected.get("activity"):
