@@ -188,6 +188,65 @@ class BackupManager:
                 optional_fields=optional_by_table.get(table_name, ()),
             )
 
+        def decoded_field(row, field, default):
+            raw = row.get(field, default)
+            if isinstance(raw, str):
+                try:
+                    return json.loads(raw, parse_constant=reject_constant, parse_float=_parse_finite_float)
+                except (TypeError, ValueError):
+                    return default
+            return raw
+
+        for index, row in enumerate(tables.get("world_events", [])):
+            event = decoded_field(row, "event_json", {})
+            if not isinstance(event, dict):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条事件必须是对象")
+            participants = event.get("participants", [])
+            if not isinstance(participants, list) or any(not isinstance(value, str) for value in participants):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 participants 必须是字符串数组")
+            state_changes = event.get("state_changes", [])
+            if not isinstance(state_changes, list) or any(not isinstance(value, dict) for value in state_changes):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 state_changes 必须是对象数组")
+            hooks = event.get("unresolved_hooks", [])
+            if not isinstance(hooks, list) or any(not isinstance(value, str) for value in hooks):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 unresolved_hooks 必须是字符串数组")
+
+        for index, row in enumerate(tables.get("world_states", [])):
+            state = decoded_field(row, "state_json", {})
+            for field in ("active_events", "scene_participant_ids", "unresolved_hooks"):
+                if field in state and (
+                    not isinstance(state[field], list)
+                    or any(not isinstance(value, str) for value in state[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_states 第 {index + 1} 条 {field} 必须是字符串数组")
+
+        for table_name, fields in (
+            ("memory_summaries", ("source_event_ids",)),
+            ("memory_entries", ("tags_json", "source_message_ids", "source_event_ids")),
+            ("character_cognition", ("source_event_ids_json",)),
+        ):
+            for index, row in enumerate(tables.get(table_name, [])):
+                for field in fields:
+                    if field not in row:
+                        continue
+                    values = decoded_field(row, field, [])
+                    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+                        raise ValueError(f"导入数据无效：{table_name} 第 {index + 1} 条 {field} 必须是字符串数组")
+
+        for index, row in enumerate(tables.get("character_cognition", [])):
+            for field in ("facts_json", "beliefs_json"):
+                values = decoded_field(row, field, [])
+                if not isinstance(values, list) or any(
+                    not isinstance(value, str)
+                    and not (isinstance(value, dict) and isinstance(value.get("content"), str))
+                    for value in values
+                ):
+                    raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 {field} 格式无效")
+
+        for index, row in enumerate(tables.get("world_plugin_instances", [])):
+            if not isinstance(row.get("active_profile", ""), str):
+                raise ValueError(f"导入数据无效：world_plugin_instances 第 {index + 1} 条 active_profile 必须是文本")
+
         # Validate nested character fields that are consumed directly by Qt widgets
         # and NPC/world simulation after import.
         for index, row in enumerate(tables.get("character_relationships", [])):
