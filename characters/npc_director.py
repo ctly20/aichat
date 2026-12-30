@@ -1,17 +1,36 @@
-"""NPC autonomy context and safe state-update helpers."""
-import json
+"""Scene-scoped NPC context and safe state-update helpers."""
 from characters.character_manager import CharacterManager
 
 
+def _brief_list(value, limit=3, max_chars=160):
+    if isinstance(value, str):
+        values = [value]
+    elif isinstance(value, (list, tuple)):
+        values = list(value)
+    else:
+        values = []
+    result = []
+    for item in values:
+        text = str(item).strip()
+        if text and text not in result:
+            result.append(text[:max_chars])
+        if len(result) >= limit:
+            break
+    return result
+
+
 class NPCDirector:
-    """Builds grounded NPC motivations/relationships for the narrator; never invents actions."""
+    """Builds compact scene-only NPC information; it never creates off-screen actions."""
 
     def __init__(self, db):
         self.db = db
         self.characters = CharacterManager(db)
 
-    def build_context(self, world_id):
+    def build_context(self, world_id, character_ids=None):
         roster = self.characters.list_world(world_id)
+        if character_ids is not None:
+            allowed_ids = set(character_ids)
+            roster = [item for item in roster if item["character_id"] in allowed_ids]
         by_id = {item["character_id"]: item for item in roster}
         relations = self.characters.list_relationships(world_id)
         normalized = []
@@ -24,31 +43,63 @@ class NPCDirector:
                 "from": left["canonical_name"],
                 "to": right["canonical_name"],
                 "type": relation["relation_type"],
-                "description": relation["description"],
+                "description": str(relation["description"] or "")[:180],
                 "strength": relation["strength"],
                 "status": relation["status"],
             })
+
         npcs = []
+        cognition = []
         for item in roster:
             core, dynamic = item["core"], item["dynamic"]
             npcs.append({
                 "autonomy_enabled": dynamic.get("autonomy_enabled", True) is not False,
                 "name": item["canonical_name"],
-                "identity": core.get("identity", "未知"),
-                "personality": core.get("personality", []),
-                "motivations": core.get("motivations", []),
-                "behavior_rules": core.get("behavior_rules", []),
-                "faction": core.get("faction", "未知"),
-                "goals": dynamic.get("goals", []),
-                "current_intention": dynamic.get("current_intention", "未知"),
-                "knowledge": dynamic.get("knowledge", []),
-                "secrets": core.get("secrets", []),
-                "location": dynamic.get("current_location", "未知"),
-                "state": dynamic.get("current_state", "未知"),
-                "schedule": dynamic.get("schedule", "未知"),
+                "identity": str(core.get("identity", "未知"))[:120],
+                "personality": _brief_list(core.get("personality", []), 3, 80),
+                "motivations": _brief_list(core.get("motivations", []), 3, 120),
+                "behavior_rules": _brief_list(core.get("behavior_rules", []), 3, 120),
+                "faction": str(core.get("faction", "未知"))[:80],
+                "goals": _brief_list(dynamic.get("goals", []), 3, 120),
+                "current_intention": str(dynamic.get("current_intention", "未知"))[:160],
+                "knowledge": _brief_list(dynamic.get("knowledge", []), 4, 140),
+                "secrets": _brief_list(core.get("secrets", []), 2, 120),
+                "location": str(dynamic.get("current_location", "未知"))[:100],
+                "state": str(dynamic.get("current_state", "未知"))[:100],
                 "active": bool(item.get("active", False)),
             })
-        return {"npc_profiles": npcs, "character_relationships": normalized}
+
+            known = []
+            unknown = []
+            for record in self.characters.list_character_cognitions(world_id, item["character_id"]):
+                if record["target_character_id"] not in by_id:
+                    continue
+                if record["awareness"] == "unknown" and not record["impression"] and not record["known_facts"] and not record["beliefs"]:
+                    unknown.append(record["target_name"])
+                    continue
+                known.append({
+                    "target": record["target_name"],
+                    "awareness": record["awareness"],
+                    "impression": str(record["impression"] or "")[:120],
+                    "known_facts": _brief_list(
+                        [claim.get("content", "") if isinstance(claim, dict) else claim
+                         for claim in record["known_facts"]], 2, 100
+                    ),
+                    "beliefs": _brief_list(
+                        [claim.get("content", "") if isinstance(claim, dict) else claim
+                         for claim in record["beliefs"]], 1, 100
+                    ),
+                })
+            cognition.append({
+                "observer": item["canonical_name"],
+                "does_not_know": unknown[:11],
+                "knows_about": known[:8],
+            })
+        return {
+            "npc_profiles": npcs,
+            "character_relationships": normalized,
+            "npc_cognition": cognition,
+        }
 
     def apply_updates(self, world_id, updates, source="auto"):
         if not isinstance(updates, list):
@@ -70,9 +121,9 @@ class NPCDirector:
                 if key not in manual and value not in (None, "", "未知"):
                     if key in {"goals", "knowledge"}:
                         if isinstance(value, list):
-                            fields[key] = [str(x).strip()[:300] for x in value[:12] if str(x).strip()]
+                            fields[key] = [str(x).strip()[:300] for x in value[:8] if str(x).strip()]
                     else:
-                        fields[key] = str(value).strip()[:1000]
+                        fields[key] = str(value).strip()[:500]
             if fields:
                 self.characters.update_npc_profile(world_id, character["character_id"], fields, source=source)
                 changed += 1
