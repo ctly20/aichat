@@ -177,6 +177,29 @@ class DatabaseIsolationTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT compressed FROM world_events WHERE event_id=?",(event,)).fetchone()["compressed"],0)
             self.assertIsNone(c.execute("SELECT 1 FROM memory_summaries WHERE summary_id=?",(summary_id,)).fetchone())
 
+    def test_malformed_rollback_snapshot_is_rejected_without_partial_restore(self):
+        wid = self.db.active_world()["world_id"]
+        event_id = WorldStateManager(self.db).create_event(
+            wid, {"summary": "待恢复事件", "participants": []}
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE world_events SET compressed=1 WHERE world_id=? AND event_id=?",
+                (wid, event_id),
+            )
+        snapshot_id = MemoryManager(self.db).create_snapshot(
+            wid, "manual_compression_rollback",
+            {"restore_compressed_event_ids": event_id},
+        )
+        with self.assertRaisesRegex(ValueError, "事件 ID 列表无效"):
+            MemoryManager(self.db).restore_snapshot(wid, snapshot_id)
+        with self.db.connect() as connection:
+            compressed = connection.execute(
+                "SELECT compressed FROM world_events WHERE world_id=? AND event_id=?",
+                (wid, event_id),
+            ).fetchone()["compressed"]
+        self.assertEqual(compressed, 1)
+
     def test_world_analyzer_respects_manual_priority_and_isolation(self):
         first=self.db.list_worlds()[0]["world_id"]
         second=self.db.create_world("第二世界",activate=True)
