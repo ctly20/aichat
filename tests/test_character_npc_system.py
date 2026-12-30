@@ -46,9 +46,9 @@ class CharacterNPCSystemTests(unittest.TestCase):
         )
         with self.db.connect() as connection:
             connection.execute(
-                "UPDATE character_cognition SET confidence=?,facts_json=? "
+                "UPDATE character_cognition SET facts_json=? "
                 "WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
-                (float("inf"), '[{"content":"异常置信度","confidence":Infinity}]',
+                ('[{"content":"异常置信度","confidence":Infinity}]',
                  self.world_id, remove, target),
             )
         self.manager.merge(self.world_id, keep, remove)
