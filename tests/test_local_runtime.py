@@ -115,6 +115,50 @@ class LocalRuntimeAssetTests(unittest.TestCase):
             self.assertIsNone(manager.log_handle)
 
 
+    def test_interrupted_runtime_download_cleans_partial_archive_and_staging(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from ai.local_runtime import LocalRuntimeManager, RuntimeErrorDetail
+
+        class ReleasesResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return json.dumps([{
+                    "tag_name": "test-release",
+                    "assets": [{
+                        "name": "llama-test-bin-win-cpu-x64.zip",
+                        "browser_download_url": "https://example.test/runtime.zip"
+                    }]
+                }]).encode("utf-8")
+
+        class InterruptedDownload:
+            def __init__(self):
+                self.read_count = 0
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self, size=-1):
+                self.read_count += 1
+                if self.read_count == 1:
+                    return b"x" * 2048
+                raise OSError("simulated interrupted download")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runtime"
+            manager = LocalRuntimeManager(root=root)
+            with patch("ai.local_runtime._request", return_value=ReleasesResponse()), \
+                 patch("ai.local_runtime.urllib.request.urlopen", return_value=InterruptedDownload()):
+                with self.assertRaises(RuntimeErrorDetail):
+                    manager._download_runtime("cpu")
+            self.assertEqual(list(root.glob("*.zip")), [])
+            self.assertEqual(list(root.glob("*.extracting")), [])
+
     def test_staged_runtime_promotion_restores_existing_runtime_on_failure(self):
         import tempfile
         from pathlib import Path
