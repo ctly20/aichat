@@ -253,6 +253,9 @@ class Database:
                 FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE
             );
             """)
+            history_columns = {r["name"] for r in c.execute("PRAGMA table_info(character_relationship_history)").fetchall()}
+            if "source_event_ids_json" not in history_columns:
+                c.execute("ALTER TABLE character_relationship_history ADD COLUMN source_event_ids_json TEXT NOT NULL DEFAULT '[]'")
             wc_columns = {r["name"] for r in c.execute("PRAGMA table_info(world_characters)").fetchall()}
             if "core_json" not in wc_columns:
                 c.execute("ALTER TABLE world_characters ADD COLUMN core_json TEXT NOT NULL DEFAULT '{}'")

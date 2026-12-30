@@ -18,7 +18,8 @@ class CharacterRelationshipHistoryTests(unittest.TestCase):
 
     def test_affection_and_relationship_progress_changes_are_recorded(self):
         self.manager.apply_analysis_update(
-            self.world_id, self.left, patch={"affection_delta": 5}
+            self.world_id, self.left, patch={"affection_delta": 5},
+            source_event_ids=["event_abc123"],
         )
         rows = self.manager.list_relationship_history(self.world_id, self.left)
         self.assertEqual(len(rows), 1)
@@ -26,6 +27,7 @@ class CharacterRelationshipHistoryTests(unittest.TestCase):
         self.assertEqual(rows[0]["old_value"], 10)
         self.assertEqual(rows[0]["new_value"], 15)
         self.assertEqual(rows[0]["source"], "auto")
+        self.assertEqual(rows[0]["source_event_ids"], ["event_abc123"])
 
     def test_manual_dynamic_edit_is_recorded_and_noop_is_ignored(self):
         dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]

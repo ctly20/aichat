@@ -77,18 +77,6 @@ class WorldAnalyzer:
                 else: new_dynamic['affection']=0
                 cid=manager.create(world_id,name,new_core,new_dynamic,confidence)
                 by_name[name.casefold()]={"character_id":cid,"canonical_name":name,"core":new_core,"dynamic":new_dynamic,"ignored":0}
-        # Only persist relationships explicitly supported by this turn and tied to known characters.
-        for relation in data.get("relationships",[]):
-            if not isinstance(relation,dict): continue
-            left=by_name.get(str(relation.get("from") or "").casefold())
-            right=by_name.get(str(relation.get("to") or "").casefold())
-            if not left or not right or left.get("ignored") or right.get("ignored"): continue
-            try:
-                manager.set_relationship(world_id,left["character_id"],right["character_id"],
-                    relation.get("type","认识"),relation.get("description",""),
-                    relation.get("strength",0),relation.get("status","active"),source="auto")
-            except (ValueError,TypeError):
-                continue
         states=WorldStateManager(self.db); state=states.get_state(world_id)
         patch=data.get('world_state_patch') or {}
         for k,v in patch.items():
@@ -142,6 +130,18 @@ class WorldAnalyzer:
                 persisted_event_ids.append(states.create_event(world_id,payload))
         states.save_state(world_id,state)
         data["_persisted_event_ids"] = persisted_event_ids
+        # Only persist relationships explicitly supported by this turn and tied to known characters.
+        for relation in data.get("relationships",[]):
+            if not isinstance(relation,dict): continue
+            left=by_name.get(str(relation.get("from") or "").casefold())
+            right=by_name.get(str(relation.get("to") or "").casefold())
+            if not left or not right or left.get("ignored") or right.get("ignored"): continue
+            try:
+                manager.set_relationship(world_id,left["character_id"],right["character_id"],
+                    relation.get("type","认识"),relation.get("description",""),
+                    relation.get("strength",0),relation.get("status","active"),source="auto",source_event_ids=persisted_event_ids)
+            except (ValueError,TypeError):
+                continue
         for change in data.get('character_updates',[]):
             if not isinstance(change,dict): continue
             found=by_name.get(str(change.get('name') or '').casefold())
@@ -150,6 +150,7 @@ class WorldAnalyzer:
                 world_id,
                 found['character_id'],
                 patch=change,
+                source_event_ids=persisted_event_ids,
             )
         for character in manager.list_world(world_id,include_ignored=True):
             manager.set_active(world_id,character['character_id'],character['character_id'] in active_ids)
