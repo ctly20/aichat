@@ -26,9 +26,23 @@ class BackupManager:
         if dest == self.db.path.expanduser().resolve():
             raise ValueError("备份目标不能是当前正在使用的数据库文件")
         dest.parent.mkdir(parents=True,exist_ok=True)
-        source=sqlite3.connect(self.db.path); target=sqlite3.connect(dest)
-        try: source.backup(target)
-        finally: target.close(); source.close()
+        temp=dest.with_name(dest.name+f".{uuid.uuid4().hex}.tmp")
+        source=sqlite3.connect(self.db.path)
+        target=None
+        try:
+            target=sqlite3.connect(temp)
+            source.backup(target)
+            result=target.execute("PRAGMA integrity_check").fetchone()[0]
+            if result!="ok":
+                raise ValueError("数据库备份完整性检查失败")
+            target.close()
+            target=None
+            os.replace(temp,dest)
+        finally:
+            if target is not None:
+                target.close()
+            source.close()
+            temp.unlink(missing_ok=True)
         return str(dest)
     def restore_database(self,source_path):
         source=Path(source_path)
