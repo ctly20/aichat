@@ -42,6 +42,34 @@ class CompressionSafetyTests(unittest.TestCase):
             self.assertIn(rule, result["protected_hard_rules"])
         self.assertEqual(len(result["protected_hard_rules"]), 3)
 
+    def test_manual_preview_rejects_wrong_nested_summary_types(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from core.database import Database
+        from core.world_manager import WorldStateManager
+        from memory.memory_manager import ManualCompressor
+
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                value = valid_summary()
+                value["world_state"] = []
+                return json.dumps(value)
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "world.db")
+            world_id = db.active_world()["world_id"]
+            states = WorldStateManager(db)
+            event_ids = [
+                states.create_event(world_id, {"summary": f"事件{i}"})
+                for i in range(4)
+            ]
+            compressor = ManualCompressor(
+                db, FakeAPI(), {"model_id": "fake", "max_output_tokens": 2048}, states
+            )
+            with self.assertRaisesRegex(ValueError, "world_state"):
+                compressor.preview(world_id, [event_ids[0]])
+
     def test_does_not_mutate_original_rule_list(self):
         rules = [{"title": "固定设定", "content": "不能改写"}]
         value = valid_summary()
