@@ -161,17 +161,21 @@ class BackupManager:
                 eid="event_import_"+import_tag+"_"+row["event_id"][-8:]; event_map[row["event_id"]]=eid
                 event_data=json.loads(row["event_json"])
                 event_data["event_id"]=eid
-                event_data["participants"]=[id_map.get(x,x) for x in event_data.get("participants",[])]
+                event_data["participants"]=[id_map[x] for x in event_data.get("participants",[]) if x in id_map]
                 for change in event_data.get("state_changes",[]):
-                    if isinstance(change,dict) and change.get("character_id") in id_map: change["character_id"]=id_map[change["character_id"]]
+                    if isinstance(change,dict) and "character_id" in change:
+                        if change["character_id"] in id_map:
+                            change["character_id"]=id_map[change["character_id"]]
+                        else:
+                            change.pop("character_id",None)
                 c.execute("INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) VALUES(?,?,?,?,?)",(eid,new_id,json.dumps(event_data,ensure_ascii=False),row["compressed"],row["created_at"]))
             # Restore directed relationship history and one-sided NPC cognition after event IDs are remapped.
             for row in tables.get("character_relationship_history",[]):
                 character_id=id_map.get(row.get("character_id"))
                 if row.get("character_id") and not character_id:
                     continue
-                related_id=id_map.get(row.get("related_character_id"), row.get("related_character_id"))
-                relationship_id=relationship_map.get(row.get("relationship_id"), row.get("relationship_id"))
+                related_id=id_map.get(row.get("related_character_id"))
+                relationship_id=relationship_map.get(row.get("relationship_id"))
                 try:
                     old_event_ids=json.loads(row.get("source_event_ids_json") or "[]")
                 except (TypeError, ValueError):
@@ -216,10 +220,10 @@ class BackupManager:
             if state_row:
                 state_data=json.loads(state_row["state_json"])
                 if isinstance(state_data.get("active_events"),list):
-                    state_data["active_events"]=[event_map.get(x,x) if isinstance(x,str) else x for x in state_data["active_events"]]
+                    state_data["active_events"]=[event_map[x] for x in state_data["active_events"] if isinstance(x,str) and x in event_map]
                 if isinstance(state_data.get("scene_participant_ids"),list):
                     state_data["scene_participant_ids"]=[
-                        id_map.get(x,x) for x in state_data["scene_participant_ids"] if isinstance(x,str)
+                        id_map[x] for x in state_data["scene_participant_ids"] if isinstance(x,str) and x in id_map
                     ]
                 c.execute("UPDATE world_states SET state_json=? WHERE world_id=?",(json.dumps(state_data,ensure_ascii=False),new_id))
             for row in tables.get("memory_summaries",[]):
