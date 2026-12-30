@@ -1,9 +1,13 @@
 import unittest
 
 from ai.output_control import enforce_output, output_warnings, sanitize_narration
+from ai.prompt_manager import SYSTEM_PROMPT
 
 
 class OutputControlTests(unittest.TestCase):
+    def test_fixed_system_prompt_uses_real_line_breaks(self):
+        self.assertNotIn(r"\n【", SYSTEM_PROMPT)
+
     def test_adds_system_prefix(self):
         self.assertEqual(
             sanitize_narration("窗外传来三声敲门。"),
