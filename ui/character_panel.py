@@ -3,6 +3,7 @@ from PySide6.QtWidgets import QLabel, QWidget, QVBoxLayout, QHBoxLayout, QLineEd
 from characters.character_manager import CharacterManager
 from ui.character_editor import CharacterEditor
 from ui.relationship_dialog import RelationshipDialog
+from ui.relationship_graph_dialog import RelationshipGraphDialog
 
 class DoubleClickInfo(QToolButton):
     double_clicked=Signal()
@@ -16,7 +17,14 @@ class CharacterPanel(QWidget):
     def __init__(self,db,parent=None):
         super().__init__(parent); self.db=db; self.world_id=None
         layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
-        title=QLabel("☷  角色信息"); layout.addWidget(title)
+        header=QHBoxLayout()
+        title=QLabel("☷  角色信息")
+        header.addWidget(title,1)
+        self.graph_button=QPushButton("关系网络")
+        self.graph_button.setToolTip("查看当前世界中 NPC 之间的动态关系与单向认知")
+        self.graph_button.clicked.connect(self.open_relationship_graph)
+        header.addWidget(self.graph_button)
+        layout.addLayout(header)
         self.search=QLineEdit(); self.search.setPlaceholderText("搜索角色……"); self.search.textChanged.connect(self.refresh); layout.addWidget(self.search)
         self.group_filter=QComboBox(); self.group_filter.addItem("全部分组"); self.group_filter.currentIndexChanged.connect(self.refresh); layout.addWidget(self.group_filter)
         self.show_ignored=QCheckBox("显示已忽略角色"); self.show_ignored.stateChanged.connect(self.refresh); layout.addWidget(self.show_ignored)
@@ -80,6 +88,11 @@ class CharacterPanel(QWidget):
                 keep=next(x for x in others if x["canonical_name"]==name)
                 try: manager.merge(self.world_id,keep["character_id"],char["character_id"]); self.refresh()
                 except Exception as e: QMessageBox.warning(self,"合并失败",str(e))
+    def open_relationship_graph(self):
+        if not self.world_id:
+            return
+        RelationshipGraphDialog(self.db, self.world_id, self).exec()
+
     def edit(self,char):
         dialog=CharacterEditor(self.db,self.world_id,char,self)
         if dialog.exec():
