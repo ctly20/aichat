@@ -122,6 +122,21 @@ class Database:
             );
             CREATE INDEX IF NOT EXISTS idx_character_relationships_world
                 ON character_relationships(world_id,from_character_id,to_character_id);
+            CREATE TABLE IF NOT EXISTS character_relationship_history (
+                history_id TEXT PRIMARY KEY,
+                world_id TEXT NOT NULL,
+                character_id TEXT,
+                relationship_id TEXT,
+                field_name TEXT NOT NULL,
+                old_value_json TEXT NOT NULL DEFAULT 'null',
+                new_value_json TEXT NOT NULL DEFAULT 'null',
+                source TEXT NOT NULL DEFAULT 'auto',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE,
+                FOREIGN KEY(world_id,character_id) REFERENCES world_characters(world_id,character_id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_character_relationship_history_world
+                ON character_relationship_history(world_id,character_id,created_at);
             CREATE TABLE IF NOT EXISTS world_lore (
                 lore_id TEXT PRIMARY KEY,
                 world_id TEXT NOT NULL,

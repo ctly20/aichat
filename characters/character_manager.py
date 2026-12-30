@@ -3,6 +3,22 @@ from core.database import now_iso
 
 class CharacterManager:
     def __init__(self, db): self.db=db
+
+    @staticmethod
+    def _write_history(conn, world_id, field_name, old_value, new_value,
+                       source="auto", character_id=None, relationship_id=None):
+        if old_value == new_value:
+            return False
+        conn.execute(
+            """INSERT INTO character_relationship_history
+            (history_id,world_id,character_id,relationship_id,field_name,
+             old_value_json,new_value_json,source,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?)""",
+            ("relhist_" + uuid.uuid4().hex[:12], world_id, character_id,
+             relationship_id, field_name, json.dumps(old_value, ensure_ascii=False),
+             json.dumps(new_value, ensure_ascii=False), str(source or "auto"), now_iso()),
+        )
+        return True
     def create(self, world_id, name, core=None, dynamic=None, confidence=1.0):
         if not name.strip(): raise ValueError("角色姓名不能为空")
         cid="char_"+uuid.uuid4().hex[:12]; now=now_iso()
@@ -38,6 +54,18 @@ class CharacterManager:
                       (core.get("name") or "未命名角色",json.dumps(core,ensure_ascii=False),now_iso(),character_id))
     def update_dynamic(self, world_id, character_id, dynamic, touch_seen=True):
         with self.db.connect() as c:
+            current_row = c.execute(
+                "SELECT dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
+                (world_id, character_id),
+            ).fetchone()
+            if not current_row:
+                raise ValueError("当前世界不存在该角色")
+            previous = json.loads(current_row["dynamic_json"] or "{}")
+            for field_name in ("affection", "opinion_of_player", "relationship_progress"):
+                self._write_history(
+                    c, world_id, field_name, previous.get(field_name),
+                    dynamic.get(field_name), source="manual", character_id=character_id,
+                )
             if touch_seen:
                 cur=c.execute("UPDATE world_characters SET dynamic_json=?,last_seen=? WHERE world_id=? AND character_id=?",(json.dumps(dynamic,ensure_ascii=False),now_iso(),world_id,character_id))
             else:
@@ -69,6 +97,10 @@ class CharacterManager:
             if not row:
                 raise ValueError("当前世界不存在该角色")
             dynamic = json.loads(row["dynamic_json"] or "{}")
+            previous_relationship_state = {
+                key: dynamic.get(key)
+                for key in ("affection", "opinion_of_player", "relationship_progress")
+            }
             locked = {
                 key
                 for field in ("_manual_fields", "_npc_manual_fields")
@@ -128,6 +160,11 @@ class CharacterManager:
                     dynamic[key] = value
                     changed = True
             if changed:
+                for field_name, old_value in previous_relationship_state.items():
+                    self._write_history(
+                        c, world_id, field_name, old_value, dynamic.get(field_name),
+                        source="auto", character_id=character_id,
+                    )
                 c.execute(
                     "UPDATE world_characters SET dynamic_json=?,last_seen=? WHERE world_id=? AND character_id=?",
                     (json.dumps(dynamic, ensure_ascii=False), now_iso(), world_id, character_id),
@@ -223,14 +260,38 @@ class CharacterManager:
             if row:
                 if row["source"]=="manual" and source!="manual":
                     return row["relationship_id"]
+                previous = c.execute(
+                    "SELECT relation_type,description,strength,status FROM character_relationships WHERE relationship_id=?",
+                    (row["relationship_id"],),
+                ).fetchone()
+                next_values = {
+                    "relation_type": relation_type,
+                    "description": str(description).strip(),
+                    "strength": strength,
+                    "status": str(status),
+                }
                 c.execute("""UPDATE character_relationships SET description=?,strength=?,status=?,source=?,updated_at=?
-                    WHERE relationship_id=?""",(str(description).strip(),strength,str(status),str(source),now,row["relationship_id"]))
+                    WHERE relationship_id=?""",(next_values["description"],strength,next_values["status"],str(source),now,row["relationship_id"]))
+                for field_name, new_value in next_values.items():
+                    self._write_history(
+                        c, world_id, "relationship_" + field_name,
+                        previous[field_name], new_value, source=source,
+                        character_id=from_character_id, relationship_id=row["relationship_id"],
+                    )
                 return row["relationship_id"]
             rid="rel_"+uuid.uuid4().hex[:12]
             c.execute("""INSERT INTO character_relationships
                 (relationship_id,world_id,from_character_id,to_character_id,relation_type,description,strength,status,source,updated_at)
                 VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (rid,world_id,from_character_id,to_character_id,relation_type,str(description).strip(),strength,str(status),str(source),now))
+            for field_name, value in {
+                "relation_type": relation_type, "description": str(description).strip(),
+                "strength": strength, "status": str(status),
+            }.items():
+                self._write_history(
+                    c, world_id, "relationship_" + field_name, None, value,
+                    source=source, character_id=from_character_id, relationship_id=rid,
+                )
             return rid
 
     def list_relationships(self, world_id, character_id=None):
@@ -254,8 +315,36 @@ class CharacterManager:
 
     def delete_relationship(self, world_id, relationship_id):
         with self.db.connect() as c:
+            row = c.execute(
+                "SELECT from_character_id,relation_type,description,strength,status FROM character_relationships WHERE world_id=? AND relationship_id=?",
+                (world_id, relationship_id),
+            ).fetchone()
+            if not row:
+                return False
+            self._write_history(
+                c, world_id, "relationship_deleted",
+                {"type": row["relation_type"], "description": row["description"],
+                 "strength": row["strength"], "status": row["status"]},
+                None, source="manual", character_id=row["from_character_id"],
+                relationship_id=relationship_id,
+            )
             cur=c.execute("DELETE FROM character_relationships WHERE world_id=? AND relationship_id=?",(world_id,relationship_id))
             return cur.rowcount==1
+
+    def list_relationship_history(self, world_id, character_id=None, limit=100):
+        sql = "SELECT * FROM character_relationship_history WHERE world_id=?"
+        args = [world_id]
+        if character_id:
+            sql += " AND character_id=?"
+            args.append(character_id)
+        sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        args.append(max(1, min(500, int(limit))))
+        with self.db.connect() as c:
+            rows = [dict(row) for row in c.execute(sql, args).fetchall()]
+        for row in rows:
+            row["old_value"] = json.loads(row.pop("old_value_json"))
+            row["new_value"] = json.loads(row.pop("new_value_json"))
+        return rows
 
     def update_npc_profile(self, world_id, character_id, fields, source="manual"):
         allowed={"goals","motivations","secrets","knowledge","behavior_rules","current_intention",
