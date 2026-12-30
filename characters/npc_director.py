@@ -1,4 +1,5 @@
 """Scene-scoped NPC context and safe state-update helpers."""
+import math
 from characters.character_manager import CharacterManager
 
 
@@ -38,8 +39,12 @@ def _brief_claims(values, limit=2, max_chars=110):
                 continue
             source = labels.get(item.get("source"), "来源未知")
             try:
-                confidence = max(0, min(100, round(float(item.get("confidence", 0.0)) * 100)))
-            except (TypeError, ValueError):
+                raw_confidence = float(item.get("confidence", 0.0))
+                confidence = (
+                    max(0, min(100, round(raw_confidence * 100)))
+                    if math.isfinite(raw_confidence) else 0
+                )
+            except (TypeError, ValueError, OverflowError):
                 confidence = 0
             status = "（已更正）" if item.get("status") == "corrected" else (
                 "（未证实）" if item.get("status") == "unverified" else ""
