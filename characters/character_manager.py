@@ -244,6 +244,100 @@ class CharacterManager:
             # Preserve historical attribution when a duplicate character is merged.
             c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
             c.execute("UPDATE character_relationship_history SET related_character_id=? WHERE world_id=? AND related_character_id=?",(keep_id,world_id,remove_id))
+            # Remap one-sided cognition records as well, merging collisions without sharing them in reverse.
+            cognition_rows = c.execute(
+                "SELECT * FROM character_cognition WHERE world_id=? AND (observer_character_id=? OR target_character_id=?)",
+                (world_id, remove_id, remove_id),
+            ).fetchall()
+            awareness_rank = {"unknown": 0, "heard_of": 1, "met": 2, "acquainted": 3}
+            def merge_claim_json(left_raw, right_raw):
+                try: left_values = json.loads(left_raw or "[]")
+                except (TypeError, ValueError): left_values = []
+                try: right_values = json.loads(right_raw or "[]")
+                except (TypeError, ValueError): right_values = []
+                merged = {}
+                for claim in list(left_values if isinstance(left_values, list) else []) + list(right_values if isinstance(right_values, list) else []):
+                    if isinstance(claim, dict):
+                        content = str(claim.get("content", "")).strip()
+                        if content and (
+                            content not in merged
+                            or claim.get("status") == "corrected"
+                            or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)
+                        ):
+                            merged[content] = claim
+                return list(merged.values())[-12:]
+            for cognition in cognition_rows:
+                old_observer = cognition["observer_character_id"]
+                old_target = cognition["target_character_id"]
+                new_observer = keep_id if old_observer == remove_id else old_observer
+                new_target = keep_id if old_target == remove_id else old_target
+                if new_observer == new_target:
+                    c.execute(
+                        "DELETE FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                        (world_id, old_observer, old_target),
+                    )
+                    continue
+                existing = c.execute(
+                    "SELECT * FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                    (world_id, new_observer, new_target),
+                ).fetchone()
+                if existing:
+                    old_rank = awareness_rank.get(cognition["awareness"], 0)
+                    new_rank = awareness_rank.get(existing["awareness"], 0)
+                    awareness = cognition["awareness"] if old_rank > new_rank else existing["awareness"]
+                    try:
+                        old_events = json.loads(cognition["source_event_ids_json"] or "[]")
+                    except (TypeError, ValueError): old_events = []
+                    try:
+                        new_events = json.loads(existing["source_event_ids_json"] or "[]")
+                    except (TypeError, ValueError): new_events = []
+                    event_ids = list(dict.fromkeys(
+                        [x for x in new_events + old_events if isinstance(x, str) and x]
+                    ))[-30:]
+                    source = "manual" if "manual" in (cognition["source"], existing["source"]) else "auto"
+                    c.execute(
+                        """UPDATE character_cognition SET awareness=?,impression=?,facts_json=?,beliefs_json=?,
+                           source=?,confidence=?,source_event_ids_json=?,updated_at=?
+                           WHERE world_id=? AND observer_character_id=? AND target_character_id=?""",
+                        (
+                            awareness, existing["impression"] or cognition["impression"],
+                            json.dumps(merge_claim_json(existing["facts_json"], cognition["facts_json"]), ensure_ascii=False),
+                            json.dumps(merge_claim_json(existing["beliefs_json"], cognition["beliefs_json"]), ensure_ascii=False),
+                            source, max(float(existing["confidence"] or 0), float(cognition["confidence"] or 0)),
+                            json.dumps(event_ids, ensure_ascii=False), now_iso(),
+                            world_id, new_observer, new_target,
+                        ),
+                    )
+                    c.execute(
+                        "DELETE FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                        (world_id, old_observer, old_target),
+                    )
+                else:
+                    c.execute(
+                        """UPDATE character_cognition SET observer_character_id=?,target_character_id=?,updated_at=?
+                           WHERE world_id=? AND observer_character_id=? AND target_character_id=?""",
+                        (new_observer, new_target, now_iso(), world_id, old_observer, old_target),
+                    )
+            state_row = c.execute(
+                "SELECT state_json FROM world_states WHERE world_id=?",
+                (world_id,),
+            ).fetchone()
+            if state_row:
+                try:
+                    state_data = json.loads(state_row["state_json"] or "{}")
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    state_data = {}
+                participants = state_data.get("scene_participant_ids", [])
+                if isinstance(participants, list):
+                    state_data["scene_participant_ids"] = list(dict.fromkeys(
+                        keep_id if item == remove_id else item
+                        for item in participants
+                        if isinstance(item, str)
+                    ))
+                    c.execute(
+                        "UPDATE world_states SET state_json=?,version=version+1,updated_at=? WHERE world_id=?",
+                        (json.dumps(state_data, ensure_ascii=False), now_iso(), world_id),
+                    )
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
@@ -353,6 +447,200 @@ class CharacterManager:
             row["new_value"] = json.loads(row.pop("new_value_json"))
             row["source_event_ids"] = json.loads(row.pop("source_event_ids_json") or "[]")
         return rows
+
+    @staticmethod
+    def _decode_json_list(value):
+        try:
+            decoded = json.loads(value or "[]")
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return []
+        return decoded if isinstance(decoded, list) else []
+
+    def list_character_cognitions(self, world_id, observer_character_id):
+        """List every other current-world character from this observer's one-sided point of view."""
+        roster = self.list_world(world_id, include_ignored=False)
+        observer = next((item for item in roster if item["character_id"] == observer_character_id), None)
+        if observer is None:
+            raise ValueError("当前世界不存在该观察角色")
+        with self.db.connect() as c:
+            rows = c.execute(
+                "SELECT * FROM character_cognition WHERE world_id=? AND observer_character_id=?",
+                (world_id, observer_character_id),
+            ).fetchall()
+        saved = {row["target_character_id"]: dict(row) for row in rows}
+        labels = {
+            "unknown": "陌生人（尚未听说）",
+            "heard_of": "听说过",
+            "met": "见过",
+            "acquainted": "认识",
+        }
+        result = []
+        for target in roster:
+            target_id = target["character_id"]
+            if target_id == observer_character_id:
+                continue
+            row = saved.get(target_id)
+            if row:
+                item = {
+                    "awareness": row.get("awareness", "unknown"),
+                    "impression": row.get("impression", ""),
+                    "known_facts": self._decode_json_list(row.get("facts_json")),
+                    "beliefs": self._decode_json_list(row.get("beliefs_json")),
+                    "source": row.get("source", "auto"),
+                    "confidence": row.get("confidence", 0.0),
+                    "source_event_ids": self._decode_json_list(row.get("source_event_ids_json")),
+                    "updated_at": row.get("updated_at", ""),
+                    "has_record": True,
+                }
+            else:
+                item = {
+                    "awareness": "unknown", "impression": "", "known_facts": [],
+                    "beliefs": [], "source": "default", "confidence": 0.0,
+                    "source_event_ids": [], "updated_at": "", "has_record": False,
+                }
+            item.update({
+                "observer_character_id": observer_character_id,
+                "target_character_id": target_id,
+                "target_name": target["canonical_name"],
+                "awareness_label": labels.get(item["awareness"], labels["unknown"]),
+            })
+            result.append(item)
+        return result
+
+    def list_cognition_records(self, world_id, observer_character_ids=None):
+        """Fetch persisted directed cognition rows in one query for context and graph rendering."""
+        query = "SELECT * FROM character_cognition WHERE world_id=?"
+        params = [world_id]
+        if observer_character_ids is not None:
+            ids = list(dict.fromkeys(
+                value for value in observer_character_ids
+                if isinstance(value, str) and value
+            ))
+            if not ids:
+                return []
+            placeholders = ",".join("?" for _ in ids)
+            query += f" AND observer_character_id IN ({placeholders})"
+            params.extend(ids)
+        query += " ORDER BY updated_at DESC"
+        with self.db.connect() as c:
+            rows = c.execute(query, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["known_facts"] = self._decode_json_list(item.get("facts_json"))
+            item["beliefs"] = self._decode_json_list(item.get("beliefs_json"))
+            item["source_event_ids"] = self._decode_json_list(item.get("source_event_ids_json"))
+            result.append(item)
+        return result
+
+    def update_character_cognition(
+        self, world_id, observer_character_id, target_character_id, *,
+        awareness=None, impression=None, known_facts=None, beliefs=None,
+        source="auto", confidence=0.0, source_event_ids=None,
+    ):
+        """Update one direction only; knowledge is never copied to the reverse direction."""
+        if observer_character_id == target_character_id:
+            raise ValueError("角色不能记录自己对自己的认知")
+        source = source if source in ("auto", "manual") else "auto"
+        awareness_rank = {"unknown": 0, "heard_of": 1, "met": 2, "acquainted": 3}
+        if awareness is not None and awareness not in awareness_rank:
+            raise ValueError("人物认知阶段无效")
+        with self.db.connect() as c:
+            valid = c.execute(
+                "SELECT COUNT(*) AS n FROM world_characters WHERE world_id=? AND character_id IN (?,?)",
+                (world_id, observer_character_id, target_character_id),
+            ).fetchone()["n"]
+            if valid != 2:
+                raise ValueError("认知双方必须都属于当前世界")
+            row = c.execute(
+                "SELECT * FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                (world_id, observer_character_id, target_character_id),
+            ).fetchone()
+            previous = dict(row) if row else {}
+            if previous.get("source") == "manual" and source != "manual":
+                return False
+
+            old_awareness = previous.get("awareness", "unknown")
+            next_awareness = awareness or old_awareness
+            if source != "manual" and awareness_rank[next_awareness] < awareness_rank[old_awareness]:
+                next_awareness = old_awareness
+
+            def normalize_claims(values, default_source, max_items=12):
+                output = self._decode_json_list(values) if isinstance(values, str) else []
+                if not isinstance(values, (list, tuple)):
+                    return output
+                merged = {str(item.get("content", "")).strip(): dict(item)
+                          for item in output if isinstance(item, dict) and str(item.get("content", "")).strip()}
+                allowed_sources = {
+                    "direct_observation", "player_told", "npc_told", "rumor",
+                    "inference", "manual",
+                }
+                for value in values:
+                    if isinstance(value, str):
+                        content = value.strip()[:300]
+                        item_source, item_confidence, status = default_source, 0.5, "current"
+                    elif isinstance(value, dict):
+                        content = str(value.get("content", "")).strip()[:300]
+                        item_source = value.get("source", default_source)
+                        if item_source not in allowed_sources:
+                            item_source = default_source
+                        try:
+                            item_confidence = max(0.0, min(1.0, float(value.get("confidence", 0.5))))
+                        except (TypeError, ValueError):
+                            item_confidence = 0.5
+                        status = value.get("status", "current")
+                        if status not in ("current", "corrected", "unverified"):
+                            status = "current"
+                    else:
+                        continue
+                    if not content:
+                        continue
+                    existing = merged.get(content)
+                    candidate = {
+                        "content": content, "source": item_source,
+                        "confidence": item_confidence, "status": status,
+                    }
+                    if existing is None or status == "corrected" or item_confidence >= float(existing.get("confidence", 0.0)):
+                        merged[content] = candidate
+                return list(merged.values())[-max_items:]
+
+            old_facts = self._decode_json_list(previous.get("facts_json"))
+            old_beliefs = self._decode_json_list(previous.get("beliefs_json"))
+            facts = normalize_claims(
+                old_facts + list(known_facts or []) if isinstance(known_facts, (list, tuple)) else old_facts,
+                "direct_observation",
+            )
+            belief_values = old_beliefs + list(beliefs or []) if isinstance(beliefs, (list, tuple)) else old_beliefs
+            belief_rows = normalize_claims(belief_values, "inference")
+            next_impression = previous.get("impression", "") if impression is None else str(impression).strip()[:500]
+            try:
+                next_confidence = max(0.0, min(1.0, float(confidence)))
+            except (TypeError, ValueError):
+                next_confidence = 0.0
+            event_ids = self._decode_json_list(previous.get("source_event_ids_json"))
+            for event_id in (source_event_ids or []):
+                if isinstance(event_id, str) and event_id and event_id not in event_ids:
+                    event_ids.append(event_id)
+            event_ids = event_ids[-30:]
+            now = now_iso()
+            c.execute(
+                """INSERT INTO character_cognition(
+                    world_id,observer_character_id,target_character_id,awareness,impression,
+                    facts_json,beliefs_json,source,confidence,source_event_ids_json,updated_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(world_id,observer_character_id,target_character_id) DO UPDATE SET
+                    awareness=excluded.awareness,impression=excluded.impression,
+                    facts_json=excluded.facts_json,beliefs_json=excluded.beliefs_json,
+                    source=excluded.source,confidence=MAX(character_cognition.confidence,excluded.confidence),
+                    source_event_ids_json=excluded.source_event_ids_json,updated_at=excluded.updated_at""",
+                (
+                    world_id, observer_character_id, target_character_id, next_awareness,
+                    next_impression, json.dumps(facts, ensure_ascii=False),
+                    json.dumps(belief_rows, ensure_ascii=False), source, next_confidence,
+                    json.dumps(event_ids, ensure_ascii=False), now,
+                ),
+            )
+        return True
 
     def update_npc_profile(self, world_id, character_id, fields, source="manual"):
         allowed={"goals","motivations","secrets","knowledge","behavior_rules","current_intention",

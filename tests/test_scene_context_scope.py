@@ -1,0 +1,78 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from characters.character_manager import CharacterManager
+from core.context_builder import ContextBuilder, _resolve_scene_scope
+from core.database import Database
+from core.world_manager import WorldStateManager
+
+
+class SceneContextScopeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Database(Path(self.temp.name) / "world.db")
+        self.world_id = self.db.active_world()["world_id"]
+        self.manager = CharacterManager(self.db)
+        self.a = self.manager.create(
+            self.world_id, "当前在场角色", {"name": "当前在场角色", "identity": "女主角"},
+            {"current_location": "大厅", "current_intention": "查看壁画"},
+        )
+        self.b = self.manager.create(
+            self.world_id, "同场角色", {"name": "同场角色", "identity": "管家"},
+            {"current_location": "大厅", "current_intention": "整理桌面"},
+        )
+        self.c = self.manager.create(
+            self.world_id, "远处角色", {"name": "远处角色", "identity": "父亲"},
+            {"current_location": "地下室", "current_intention": "整理仪式物品"},
+        )
+
+    def test_context_only_includes_current_scene_participants(self):
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "大厅",
+            "scene_location": "大厅",
+            "current_scene": "大厅内",
+            "scene_participant_ids": [self.a, self.b, self.c],
+        })
+        packet = ContextBuilder(self.db).build(self.world_id, 8192, 1024, memory_query="查看大厅壁画")
+        sections = packet["sections"]
+        self.assertIn("当前在场角色", sections["character_state"])
+        self.assertIn("同场角色", sections["character_state"])
+        self.assertNotIn("远处角色", sections["character_state"])
+        self.assertIn("当前在场角色", sections["scene_presence"])
+        self.assertNotIn("远处角色", sections["scene_presence"])
+        self.assertEqual(packet["usage"]["selection"]["off_scene_characters_excluded"], 1)
+
+    def test_unknown_scene_does_not_fall_back_to_every_character(self):
+        location, participants = _resolve_scene_scope(
+            self.manager.list_world(self.world_id),
+            {"current_location": "未知", "scene_location": "未知",
+             "scene_participant_ids": [], "current_scene": "初始场景"},
+            [],
+        )
+        self.assertEqual(participants, set())
+
+    def test_mentioned_off_scene_npc_is_reference_only(self):
+        packet = ContextBuilder(self.db).build(
+            self.world_id, 8192, 1024, memory_query="我想起远处角色曾经说过的话"
+        )
+        sections = packet["sections"]
+        self.assertIn("远处角色", sections["off_scene_character_references"])
+        self.assertNotIn("远处角色", sections["scene_presence"])
+        self.assertNotIn("远处角色", sections["character_state"])
+        self.assertEqual(packet["usage"]["selection"]["off_scene_references"], 1)
+
+    def test_scene_change_drops_stale_participants_and_uses_new_location(self):
+        location, participants = _resolve_scene_scope(
+            self.manager.list_world(self.world_id),
+            {"current_location": "大厅", "scene_location": "地下室",
+             "scene_participant_ids": [self.a, self.b, self.c]},
+            [],
+        )
+        self.assertEqual(participants, {self.a, self.b})
+        self.assertEqual(location, "大厅")
+
+
+if __name__ == "__main__":
+    unittest.main()

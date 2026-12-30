@@ -8,6 +8,7 @@ from core.backup_manager import BackupManager
 from characters.character_manager import CharacterManager
 from characters.npc_director import NPCDirector
 from core.context_builder import ContextBuilder
+from core.world_manager import WorldStateManager
 
 
 class CharacterNPCSystemTests(unittest.TestCase):
@@ -56,6 +57,11 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(erin["secrets"], ["藏有钥匙"])
         self.assertFalse(noah["autonomy_enabled"])
         self.assertEqual(context["character_relationships"][0]["type"], "怀疑")
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "未知",
+            "scene_location": "未知",
+            "scene_participant_ids": [a, b],
+        })
         packet = ContextBuilder(self.db).build(self.world_id, 8192, 1024)
         self.assertIn("npc_agency", packet["sections"])
         self.assertIn("艾琳", packet["sections"]["npc_agency"])

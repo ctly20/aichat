@@ -3,6 +3,7 @@ from PySide6.QtWidgets import QLabel, QWidget, QVBoxLayout, QHBoxLayout, QLineEd
 from characters.character_manager import CharacterManager
 from ui.character_editor import CharacterEditor
 from ui.relationship_dialog import RelationshipDialog
+from ui.relationship_graph_dialog import RelationshipGraphDialog
 
 class DoubleClickInfo(QToolButton):
     double_clicked=Signal()
@@ -16,14 +17,27 @@ class CharacterPanel(QWidget):
     def __init__(self,db,parent=None):
         super().__init__(parent); self.db=db; self.world_id=None
         layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0)
-        title=QLabel("☷  角色信息"); layout.addWidget(title)
+        header=QHBoxLayout()
+        title=QLabel("☷  角色信息")
+        header.addWidget(title,1)
+        self.graph_button=QPushButton("关系网络")
+        self.graph_button.setToolTip("查看当前世界中 NPC 之间的动态关系与单向认知")
+        self.graph_button.clicked.connect(self.open_relationship_graph)
+        header.addWidget(self.graph_button)
+        layout.addLayout(header)
         self.search=QLineEdit(); self.search.setPlaceholderText("搜索角色……"); self.search.textChanged.connect(self.refresh); layout.addWidget(self.search)
         self.group_filter=QComboBox(); self.group_filter.addItem("全部分组"); self.group_filter.currentIndexChanged.connect(self.refresh); layout.addWidget(self.group_filter)
         self.show_ignored=QCheckBox("显示已忽略角色"); self.show_ignored.stateChanged.connect(self.refresh); layout.addWidget(self.show_ignored)
         self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.body=QWidget(); self.rows=QVBoxLayout(self.body); self.rows.addStretch(1)
         self.scroll.setWidget(self.body); layout.addWidget(self.scroll,1)
         self.note=QLabel("角色将从当前世界剧情中自动提取。\n单击右侧“编辑”按钮即可修改人物简介和档案。"); self.note.setWordWrap(True); layout.addWidget(self.note)
-    def set_world(self,world_id): self.world_id=world_id; self.refresh()
+    def set_world(self,world_id):
+        self.world_id=world_id
+        self.refresh()
+        dialog=getattr(self,"_relationship_graph_dialog",None)
+        if dialog is not None and dialog.isVisible():
+            dialog.world_id=world_id
+            dialog.refresh()
     def refresh(self):
         while self.rows.count():
             item=self.rows.takeAt(0); widget=item.widget()
@@ -80,6 +94,20 @@ class CharacterPanel(QWidget):
                 keep=next(x for x in others if x["canonical_name"]==name)
                 try: manager.merge(self.world_id,keep["character_id"],char["character_id"]); self.refresh()
                 except Exception as e: QMessageBox.warning(self,"合并失败",str(e))
+    def open_relationship_graph(self):
+        if not self.world_id:
+            return
+        dialog = getattr(self, "_relationship_graph_dialog", None)
+        if dialog is None:
+            dialog = RelationshipGraphDialog(self.db, self.world_id, self)
+            self._relationship_graph_dialog = dialog
+        else:
+            dialog.world_id = self.world_id
+            dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
     def edit(self,char):
         dialog=CharacterEditor(self.db,self.world_id,char,self)
         if dialog.exec():
