@@ -138,6 +138,26 @@ class Database:
             );
             CREATE INDEX IF NOT EXISTS idx_character_relationship_history_world
                 ON character_relationship_history(world_id,character_id,created_at);
+            CREATE TABLE IF NOT EXISTS character_cognition (
+                world_id TEXT NOT NULL,
+                observer_character_id TEXT NOT NULL,
+                target_character_id TEXT NOT NULL,
+                awareness TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK(awareness IN ('unknown','heard_of','met','acquainted')),
+                impression TEXT NOT NULL DEFAULT '',
+                facts_json TEXT NOT NULL DEFAULT '[]',
+                beliefs_json TEXT NOT NULL DEFAULT '[]',
+                source TEXT NOT NULL DEFAULT 'auto',
+                confidence REAL NOT NULL DEFAULT 0.0 CHECK(confidence BETWEEN 0 AND 1),
+                source_event_ids_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY(world_id,observer_character_id,target_character_id),
+                FOREIGN KEY(world_id) REFERENCES worlds(world_id) ON DELETE CASCADE,
+                FOREIGN KEY(world_id,observer_character_id) REFERENCES world_characters(world_id,character_id) ON DELETE CASCADE,
+                FOREIGN KEY(world_id,target_character_id) REFERENCES world_characters(world_id,character_id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_character_cognition_observer
+                ON character_cognition(world_id,observer_character_id,target_character_id);
             CREATE TABLE IF NOT EXISTS world_lore (
                 lore_id TEXT PRIMARY KEY,
                 world_id TEXT NOT NULL,
