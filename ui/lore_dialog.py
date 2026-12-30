@@ -49,6 +49,9 @@ class LoreDialog(QDialog):
     def new_item(self):
         self.current_lore_id=None; self.title.clear(); self.content.clear(); self.rule.setCurrentIndex(1)
     def ai_assist(self):
+        worker = getattr(self, "worker", None)
+        if worker is not None and worker.isRunning():
+            return
         topic,ok=QInputDialog.getText(self,"AI 辅助创作","请输入世界观条目主题：")
         if not ok or not topic.strip(): return
         models=[m for m in self.db.list_model_configs(include_secrets=True) if m["enabled"]]
@@ -56,9 +59,6 @@ class LoreDialog(QDialog):
         model=next((m for m in models if m["model_config_id"]==selected_id),None) or next((m for m in models if m["is_default"]),models[0] if models else None)
         if not model: QMessageBox.information(self,"尚未配置模型","请先在模型管理中配置 API。"); return
         key=SecretStore().get_secret(model["model_config_id"]) or ""
-        worker = getattr(self, "worker", None)
-        if worker is not None and worker.isRunning():
-            return
         try:
             client = OpenAICompatibleClient(model["base_url"], key)
         except Exception as exc:
