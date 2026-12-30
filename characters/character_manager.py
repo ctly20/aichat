@@ -290,8 +290,8 @@ class CharacterManager:
                     (world_id, new_observer, new_target),
                 ).fetchone()
                 if existing:
-                    old_awareness = cognition["awareness"] if cognition["awareness"] in awareness_rank else "unknown"
-                    new_awareness = existing["awareness"] if existing["awareness"] in awareness_rank else "unknown"
+                    old_awareness = cognition["awareness"] if isinstance(cognition["awareness"], str) and cognition["awareness"] in awareness_rank else "unknown"
+                    new_awareness = existing["awareness"] if isinstance(existing["awareness"], str) and existing["awareness"] in awareness_rank else "unknown"
                     old_rank = awareness_rank.get(old_awareness, 0)
                     new_rank = awareness_rank.get(new_awareness, 0)
                     awareness = old_awareness if old_rank > new_rank else new_awareness
