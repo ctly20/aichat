@@ -99,6 +99,30 @@ class WorldSimulationTests(unittest.TestCase):
         snapshot = self.sim.get_snapshot(self.world_id)
         self.assertNotIn(future_id, snapshot["active_events"])
 
+    def test_event_listing_skips_malformed_records_without_crashing(self):
+        event_id = self.sim._record_event(
+            self.world_id, {"summary": "正常事件"}
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) "
+                "VALUES(?,?,?,?,?)",
+                ("broken-event", self.world_id, "{broken", 0, "2026-01-01T00:00:00+00:00"),
+            )
+        events = self.sim.states.list_events(self.world_id)
+        self.assertTrue(any(event.get("event_id") == event_id for event in events))
+        self.assertFalse(any(event.get("event_id") == "broken-event" for event in events))
+
+    def test_event_creation_ignores_malformed_participant_collection(self):
+        event_id = self.sim.states.create_event(
+            self.world_id, {"summary": "无效参与者集合", "participants": None}
+        )
+        event = next(
+            item for item in self.sim.states.list_events(self.world_id)
+            if item.get("event_id") == event_id
+        )
+        self.assertEqual(event["participants"], [])
+
     def test_malformed_world_state_collections_are_safely_normalized(self):
         state = self.sim.states.get_state(self.world_id)
         state["active_events"] = {"unexpected": "mapping"}
