@@ -344,11 +344,19 @@ class ContextBuilder:
             if not all(isinstance(value, dict) for value in (definition, dynamic, core)):
                 continue
             stage = dynamic.get("current_personality_stage") or row["active_profile"]
+            if not isinstance(stage, str) or not stage.strip():
+                stage = "默认"
+            profile_definitions = definition.get("profile_definitions", {})
+            if not isinstance(profile_definitions, dict):
+                profile_definitions = {}
+            profile_definition = profile_definitions.get(stage, {})
+            if not isinstance(profile_definition, (str, dict, list)):
+                profile_definition = {}
             plugin_personality.append({
                 "character_id": row["character_id"],
                 "character_name": row["name"],
                 "active_profile": stage,
-                "profile_definition": definition.get("profile_definitions", {}).get(stage, {}),
+                "profile_definition": profile_definition,
                 "core_source_priority": core.get("source_priority", "auto"),
                 "card_definition": definition,
             })
