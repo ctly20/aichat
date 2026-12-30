@@ -348,6 +348,7 @@ class CharacterManager:
         for row in rows:
             row["old_value"] = json.loads(row.pop("old_value_json"))
             row["new_value"] = json.loads(row.pop("new_value_json"))
+            row["source_event_ids"] = json.loads(row.pop("source_event_ids_json") or "[]")
         return rows
 
     def update_npc_profile(self, world_id, character_id, fields, source="manual"):
