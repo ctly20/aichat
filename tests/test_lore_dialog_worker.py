@@ -23,6 +23,7 @@ class _FakeDraftWorker:
     def __init__(self, *args):
         self.done = _Signal()
         self.failed = _Signal()
+        self.finished = _Signal()
         self.running = False
         self.start_count = 0
         self.instances.append(self)
@@ -83,6 +84,8 @@ class LoreDialogWorkerTests(unittest.TestCase):
         self.assertFalse(dialog.assist_button.isEnabled())
         _FakeDraftWorker.instances[0].running = False
         dialog.on_assist_done("生成的世界观内容")
+        self.assertFalse(dialog.assist_button.isEnabled())
+        _FakeDraftWorker.instances[0].finished.callback()
         self.assertTrue(dialog.assist_button.isEnabled())
         self.assertEqual(dialog.content.toPlainText(), "生成的世界观内容")
 
