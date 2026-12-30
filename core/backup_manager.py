@@ -102,7 +102,15 @@ class BackupManager:
                 marks=",".join("?" for _ in plugin_ids)
                 payload["global_plugins"]=[dict(r) for r in c.execute(f"SELECT * FROM plugins WHERE plugin_id IN ({marks})",plugin_ids).fetchall()]
         dest.parent.mkdir(parents=True,exist_ok=True)
-        dest.write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8")
+        # Write beside the destination and atomically replace it only after the
+        # complete JSON document has reached disk. An interrupted export must
+        # not leave a truncated file at the user's chosen destination.
+        temp=dest.with_name(dest.name+f".{uuid.uuid4().hex}.tmp")
+        try:
+            temp.write_text(json.dumps(payload,ensure_ascii=False,indent=2),encoding="utf-8")
+            os.replace(temp,dest)
+        finally:
+            temp.unlink(missing_ok=True)
         return str(dest)
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
