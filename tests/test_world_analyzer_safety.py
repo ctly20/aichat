@@ -23,6 +23,7 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
         states.save_state(self.world_id, {
             "current_time": "清晨",
             "current_location": "大厅",
+            "scene_location": "大厅",
             "current_scene": "早餐前",
             "active_factions": ["家族"],
             "active_events": [],
