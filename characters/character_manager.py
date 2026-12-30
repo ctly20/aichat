@@ -244,6 +244,76 @@ class CharacterManager:
             # Preserve historical attribution when a duplicate character is merged.
             c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
             c.execute("UPDATE character_relationship_history SET related_character_id=? WHERE world_id=? AND related_character_id=?",(keep_id,world_id,remove_id))
+            # Remap one-sided cognition records as well, merging collisions without sharing them in reverse.
+            cognition_rows = c.execute(
+                "SELECT * FROM character_cognition WHERE world_id=? AND (observer_character_id=? OR target_character_id=?)",
+                (world_id, remove_id, remove_id),
+            ).fetchall()
+            awareness_rank = {"unknown": 0, "heard_of": 1, "met": 2, "acquainted": 3}
+            def merge_claim_json(left_raw, right_raw):
+                try: left_values = json.loads(left_raw or "[]")
+                except (TypeError, ValueError): left_values = []
+                try: right_values = json.loads(right_raw or "[]")
+                except (TypeError, ValueError): right_values = []
+                merged = {}
+                for claim in list(left_values if isinstance(left_values, list) else []) + list(right_values if isinstance(right_values, list) else []):
+                    if isinstance(claim, dict):
+                        content = str(claim.get("content", "")).strip()
+                        if content and (content not in merged or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)):
+                            merged[content] = claim
+                return list(merged.values())[-12:]
+            for cognition in cognition_rows:
+                old_observer = cognition["observer_character_id"]
+                old_target = cognition["target_character_id"]
+                new_observer = keep_id if old_observer == remove_id else old_observer
+                new_target = keep_id if old_target == remove_id else old_target
+                if new_observer == new_target:
+                    c.execute(
+                        "DELETE FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                        (world_id, old_observer, old_target),
+                    )
+                    continue
+                existing = c.execute(
+                    "SELECT * FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                    (world_id, new_observer, new_target),
+                ).fetchone()
+                if existing:
+                    old_rank = awareness_rank.get(cognition["awareness"], 0)
+                    new_rank = awareness_rank.get(existing["awareness"], 0)
+                    awareness = cognition["awareness"] if old_rank > new_rank else existing["awareness"]
+                    try:
+                        old_events = json.loads(cognition["source_event_ids_json"] or "[]")
+                    except (TypeError, ValueError): old_events = []
+                    try:
+                        new_events = json.loads(existing["source_event_ids_json"] or "[]")
+                    except (TypeError, ValueError): new_events = []
+                    event_ids = list(dict.fromkeys(
+                        [x for x in new_events + old_events if isinstance(x, str) and x]
+                    ))[-30:]
+                    source = "manual" if "manual" in (cognition["source"], existing["source"]) else "auto"
+                    c.execute(
+                        """UPDATE character_cognition SET awareness=?,impression=?,facts_json=?,beliefs_json=?,
+                           source=?,confidence=?,source_event_ids_json=?,updated_at=?
+                           WHERE world_id=? AND observer_character_id=? AND target_character_id=?""",
+                        (
+                            awareness, existing["impression"] or cognition["impression"],
+                            json.dumps(merge_claim_json(existing["facts_json"], cognition["facts_json"]), ensure_ascii=False),
+                            json.dumps(merge_claim_json(existing["beliefs_json"], cognition["beliefs_json"]), ensure_ascii=False),
+                            source, max(float(existing["confidence"] or 0), float(cognition["confidence"] or 0)),
+                            json.dumps(event_ids, ensure_ascii=False), now_iso(),
+                            world_id, new_observer, new_target,
+                        ),
+                    )
+                    c.execute(
+                        "DELETE FROM character_cognition WHERE world_id=? AND observer_character_id=? AND target_character_id=?",
+                        (world_id, old_observer, old_target),
+                    )
+                else:
+                    c.execute(
+                        """UPDATE character_cognition SET observer_character_id=?,target_character_id=?,updated_at=?
+                           WHERE world_id=? AND observer_character_id=? AND target_character_id=?""",
+                        (new_observer, new_target, now_iso(), world_id, old_observer, old_target),
+                    )
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
