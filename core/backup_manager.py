@@ -72,11 +72,18 @@ class BackupManager:
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
         if payload.get("format")!="WorldSystemWorldExport": raise ValueError("不是有效的世界系统导出文件")
-        new_id=self.db.create_world(new_name or (payload["world"]["name"]+"（导入）"),activate=True)
         tables=payload.get("tables",{})
         import_tag=uuid.uuid4().hex[:8]
         id_map={}
         with self.db.connect() as c:
+            # Create the imported world in the same transaction as its contents.
+            # A malformed/incompatible export must not leave an empty world behind
+            # or change which world is active.
+            new_id=self.db.create_world(
+                new_name or (payload["world"]["name"]+"（导入）"),
+                conn=c,
+                activate=True,
+            )
             c.execute("DELETE FROM chat_sessions WHERE world_id=?",(new_id,))
             for char in payload.get("global_characters",[]):
                 old=char["character_id"]; new="char_import_"+import_tag+"_"+old[-8:]
