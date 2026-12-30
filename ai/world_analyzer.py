@@ -207,16 +207,25 @@ class WorldAnalyzer:
                 by_name[name.casefold()]={"character_id":cid,"canonical_name":name,"core":new_core,"dynamic":new_dynamic,"ignored":0}
         states=WorldStateManager(self.db); state=states.get_state(world_id)
         patch=data.get('world_state_patch') or {}
-        for k,v in patch.items():
-            if k in ('unresolved_hooks','resolved_hooks'): continue
-            if isinstance(v,list):
-                if v and all(isinstance(x,(str,int,float)) for x in v):
-                    previous=state.get(k,[]); previous=previous if isinstance(previous,list) else []
-                    merged=[]
-                    for value in previous+v:
-                        if value not in merged: merged.append(value)
-                    state[k]=merged
-            elif v not in (None,'未知',''): state[k]=v
+        scalar_state_fields = {"current_time", "current_location", "current_scene"}
+        list_state_fields = {"active_factions", "active_events"}
+        for key, value in patch.items():
+            if key in scalar_state_fields:
+                if isinstance(value, str) and value.strip() and value.strip() != "未知":
+                    state[key] = value.strip()[:500]
+            elif key in list_state_fields and isinstance(value, list):
+                clean_values = [
+                    item.strip()[:200] for item in value[:50]
+                    if isinstance(item, str) and item.strip()
+                ]
+                previous = state.get(key, [])
+                if not isinstance(previous, list):
+                    previous = []
+                merged = []
+                for item in previous + clean_values:
+                    if isinstance(item, str) and item not in merged:
+                        merged.append(item)
+                state[key] = merged
         existing_hooks=state.get('unresolved_hooks',[])
         if not isinstance(existing_hooks,list): existing_hooks=[]
         existing_hooks = [
