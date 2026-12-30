@@ -248,7 +248,8 @@ class ContextBuilder:
         # Hard rules are never relevance-pruned. Soft lore is selected by current query.
         lore = {"hard": [], "soft": []}
         for row in lore_rows:
-            lore[row["rule_type"]].append({"title": row["title"], "content": row["content"]})
+            rule_type = row["rule_type"] if row["rule_type"] in lore else "soft"
+            lore[rule_type].append({"title": row["title"], "content": row["content"]})
         soft_lore = _ranked_rows(
             lore["soft"], memory_query,
             lambda item: item["title"] + " " + item["content"],
