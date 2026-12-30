@@ -59,6 +59,11 @@ class CharacterAnalysisSafetyTests(unittest.TestCase):
         dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
         self.assertEqual(dynamic["affection"], 10)
         self.assertEqual(dynamic["goals"], ["原目标"])
+        self.manager.apply_analysis_update(
+            self.world_id, cid, patch={"affection_delta": float("inf")}
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["affection"], 10)
         self.assertNotIn("current_location", dynamic)
         self.assertNotIn("inventory", dynamic)
 
