@@ -53,6 +53,23 @@ class LoreDialogWorkerTests(unittest.TestCase):
         })
         _FakeDraftWorker.instances = []
 
+    def test_lore_assist_restores_button_when_worker_start_fails(self):
+        class _FailingWorker(_FakeDraftWorker):
+            def start(self):
+                raise RuntimeError("thread unavailable")
+
+        dialog = LoreDialog(self.db, self.world_id)
+        self.addCleanup(dialog.close)
+        with patch("ui.lore_dialog.QInputDialog.getText", return_value=("主题", True)), \
+             patch("ui.lore_dialog.SecretStore.get_secret", return_value=""), \
+             patch("ui.lore_dialog.LoreDraftWorker", _FailingWorker), \
+             patch("ui.lore_dialog.QMessageBox.warning"):
+            dialog.ai_assist()
+
+        self.assertTrue(dialog.assist_button.isEnabled())
+        self.assertEqual(dialog.assist_button.text(), "AI 辅助创作")
+        self.assertIsNone(dialog.worker)
+
     def test_lore_assist_prevents_multiple_concurrent_workers(self):
         dialog = LoreDialog(self.db, self.world_id)
         self.addCleanup(dialog.close)
