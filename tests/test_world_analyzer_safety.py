@@ -32,6 +32,11 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
                             "dynamic": {"current_state": "正在调查"},
                         },
                         {
+                            "name": {"unexpected": "object"}, "confidence": 0.99,
+                            "core": {"name": "伪造名称"},
+                            "dynamic": {},
+                        },
+                        {
                             "name": "新NPC", "confidence": 0.95,
                             "core": {
                                 "age": {"unexpected": True},
@@ -68,7 +73,8 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
         self.assertIsInstance(created["dynamic"]["current_location"], str)
         self.assertIsInstance(created["dynamic"]["injuries"], list)
         self.assertIsInstance(created["dynamic"]["goals"], list)
-        self.assertEqual(created["dynamic"]["schedule"], [] if "schedule" in created["dynamic"] else "未知")
+        self.assertEqual(created["dynamic"]["schedule"], [])
+        self.assertFalse(any(item["canonical_name"].startswith("{") for item in roster))
 
 
 if __name__ == "__main__":
