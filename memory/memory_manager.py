@@ -148,17 +148,31 @@ class ManualCompressor:
     def __init__(self, db, api_client, model_config, world_state_manager):
         self.db=db; self.api=api_client; self.model=model_config; self.states=world_state_manager
     def preview(self, world_id, event_ids):
-        if not event_ids: raise ValueError("请选择要压缩的旧事件")
+        if not isinstance(event_ids, (list, tuple)) or not event_ids:
+            raise ValueError("请选择要压缩的旧事件")
         if len(event_ids)>8: raise ValueError("每批最多压缩 8 个事件，请分批操作")
+        if any(not isinstance(event_id, str) or not event_id for event_id in event_ids):
+            raise ValueError("所选事件 ID 无效")
+        if len(set(event_ids)) != len(event_ids):
+            raise ValueError("所选事件包含重复 ID")
         placeholders=",".join("?" for _ in event_ids)
         with self.db.connect() as c:
             rows=c.execute(f"SELECT event_id,event_json FROM world_events WHERE world_id=? AND compressed=0 AND event_id IN ({placeholders})",[world_id,*event_ids]).fetchall()
-        events=[json.loads(r["event_json"]) for r in rows]
-        if not events: raise ValueError("所选事件不存在或已经压缩")
+        if len(rows) != len(event_ids):
+            raise ValueError("部分事件不存在、已压缩或不属于当前世界，请重新选择")
+        events=[]
+        for row in rows:
+            try:
+                event=json.loads(row["event_json"])
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise ValueError("所选事件记录 JSON 已损坏，无法安全压缩") from exc
+            if not isinstance(event, dict):
+                raise ValueError("所选事件记录格式无效，无法安全压缩")
+            events.append(event)
         with self.db.connect() as c:
             protected_rows=c.execute("SELECT event_id FROM world_events WHERE world_id=? ORDER BY created_at DESC LIMIT 3",(world_id,)).fetchall()
         protected_ids={r["event_id"] for r in protected_rows}
-        if any(e["event_id"] in protected_ids or e.get("manual_protected") or e.get("scene_status")=="ongoing" for e in events):
+        if any(row["event_id"] in protected_ids or event.get("manual_protected") or event.get("scene_status")=="ongoing" for row,event in zip(rows,events)):
             raise ValueError("所选事件包含最近三条事件或当前未结束场景，已受保护，不能压缩。")
         from characters.character_manager import CharacterManager
         protected_characters=CharacterManager(self.db).list_world(world_id,include_ignored=False)
