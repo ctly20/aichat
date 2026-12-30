@@ -209,6 +209,31 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(rels[0]["from_character_id"], a)
         self.assertEqual(rels[0]["to_character_id"], b)
 
+    def test_plugin_card_rejects_invalid_profile_definition_types(self):
+        from plugins.plugin_manager import PluginManager
+        manager = PluginManager(self.db)
+        with self.assertRaisesRegex(ValueError, "字符串键值"):
+            manager.create_character_card(
+                "测试人物卡",
+                {"character_name": "测试人物卡", "personality_profiles": ["默认"],
+                 "profile_definitions": {"默认": {"not": "text"}}},
+            )
+
+    def test_malformed_legacy_plugin_card_cannot_be_installed(self):
+        from plugins.plugin_manager import PluginManager
+        manager = PluginManager(self.db)
+        plugin_id = manager.create_character_card(
+            "测试人物卡",
+            {"character_name": "测试人物卡", "personality_profiles": ["默认"]},
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
+                ("[]", plugin_id),
+            )
+        with self.assertRaisesRegex(ValueError, "数据损坏"):
+            manager.install_to_world(self.world_id, plugin_id)
+
     def test_relationship_export_import(self):
         a = self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
         b = self.manager.create(self.world_id, "诺亚", {"name": "诺亚"})
