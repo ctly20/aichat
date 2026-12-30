@@ -99,6 +99,38 @@ class WorldSimulationTests(unittest.TestCase):
         snapshot = self.sim.get_snapshot(self.world_id)
         self.assertNotIn(future_id, snapshot["active_events"])
 
+    def test_invalid_clock_values_fall_back_to_safe_defaults(self):
+        state = self.sim.states.get_state(self.world_id)
+        state["world_clock"] = {
+            "day": "not-a-day", "minute_of_day": None,
+            "minutes_per_turn": "invalid", "paused": False,
+        }
+        self.sim.states.save_state(self.world_id, state)
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertEqual(snapshot["clock"]["day"], 1)
+        self.assertEqual(snapshot["clock"]["minute_of_day"], 480)
+        self.assertEqual(snapshot["clock"]["minutes_per_turn"], 10)
+
+    def test_resolve_event_rolls_back_if_world_state_is_corrupt(self):
+        event_id = self.sim.schedule_event(
+            self.world_id, {"summary": "待结算事件"}, trigger_day=1
+        )
+        state = self.sim.states.get_state(self.world_id)
+        state["active_events"] = [event_id]
+        self.sim.states.save_state(self.world_id, state)
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE world_states SET state_json=? WHERE world_id=?",
+                ("{broken", self.world_id),
+            )
+        with self.assertRaisesRegex(ValueError, "世界状态数据损坏"):
+            self.sim.resolve_event(self.world_id, event_id, "完成")
+        with self.db.connect() as connection:
+            row = connection.execute(
+                "SELECT event_json FROM world_events WHERE event_id=?", (event_id,)
+            ).fetchone()
+        self.assertFalse(json.loads(row["event_json"]).get("resolved", False))
+
     def test_world_isolation(self):
         other = self.db.create_world("另一个世界", activate=False)
         self.sim.advance(self.world_id, 60)
