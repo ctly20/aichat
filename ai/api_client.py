@@ -1,5 +1,6 @@
 """OpenAI 兼容 Chat Completions 客户端，支持本地推理服务。"""
 import json
+import math
 import socket
 import urllib.error
 import urllib.request
@@ -16,13 +17,26 @@ class OpenAICompatibleClient:
         self.api_key = str(api_key or "")
         try:
             self.timeout = float(timeout)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("API 超时时间必须是正数") from exc
-        if self.timeout <= 0:
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("API 超时时间必须是正数")
         parsed = urlparse(self.base_url)
-        if parsed.scheme not in ("http", "https") or not parsed.netloc:
-            raise ValueError("Base URL 必须是有效的 HTTP 或 HTTPS 地址")
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("Base URL 包含无效端口") from exc
+        if (
+            parsed.scheme not in ("http", "https")
+            or not parsed.hostname
+            or not parsed.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or (port is not None and not 1 <= port <= 65535)
+        ):
+            raise ValueError("Base URL 必须是有效且安全的 HTTP 或 HTTPS 地址")
 
     def _api_root(self):
         # 本地服务经常只填写 http://127.0.0.1:端口；自动补全 OpenAI 兼容 API 前缀。
