@@ -113,6 +113,7 @@ class WorldAnalyzer:
             if hook not in state['unresolved_hooks']: state['unresolved_hooks'].append(hook)
         states.save_state(world_id,state)
         active_ids=set()
+        persisted_event_ids=[]
         for event in data.get('events',[]):
             if not isinstance(event,dict): continue
             participants=[]
@@ -138,8 +139,9 @@ class WorldAnalyzer:
             for hook in event_hooks:
                 if hook not in state['unresolved_hooks']: state['unresolved_hooks'].append(hook)
             if isinstance(payload.get('summary'),str) and payload.get('summary').strip():
-                states.create_event(world_id,payload)
+                persisted_event_ids.append(states.create_event(world_id,payload))
         states.save_state(world_id,state)
+        data["_persisted_event_ids"] = persisted_event_ids
         for change in data.get('character_updates',[]):
             if not isinstance(change,dict): continue
             found=by_name.get(str(change.get('name') or '').casefold())

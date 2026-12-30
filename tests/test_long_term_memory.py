@@ -57,6 +57,27 @@ class LongTermMemoryTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         self.assertEqual(self.memory.list(self.world_id)[0]["title"], "保护承诺")
 
+    def test_extracted_memories_keep_source_event_links(self):
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps({"memories": [{
+                    "category": "event", "title": "地下室发现",
+                    "content": "主角在地下室发现了旧钥匙。",
+                    "importance": 8, "tags": ["地下室", "钥匙"]
+                }]}, ensure_ascii=False)
+
+        event_ids = ["event_turn_001", "event_turn_002"]
+        saved = self.memory.extract_from_turn(
+            FakeAPI(),
+            {"model_id": "fake", "max_output_tokens": 2048},
+            self.world_id,
+            "主角在地下室发现旧钥匙。",
+            source_event_ids=event_ids,
+        )
+        self.assertEqual(len(saved), 1)
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["source_event_ids"], event_ids)
+
     def test_export_import_preserves_memories(self):
         self.memory.add(self.world_id, "关键线索", "钢琴房的乐谱夹着钥匙。", "clue", 8, True, ["钢琴房"])
         path = Path(self.temp.name) / "world.json"
