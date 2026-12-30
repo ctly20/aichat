@@ -156,9 +156,16 @@ class BackupManager:
             },
             "world_plugin_instances": {"state_json": dict},
         }
+        optional_by_table = {
+            "character_relationship_history": {"source_event_ids_json"},
+            "character_cognition": {"source_event_ids_json"},
+            "memory_entries": {"source_message_ids", "source_event_ids"},
+        }
         for table_name, fields in specs.items():
-            optional = {"source_event_ids_json", "source_message_ids", "source_event_ids"}
-            check(tables.get(table_name, []), fields, table_name, optional_fields=optional)
+            check(
+                tables.get(table_name, []), fields, table_name,
+                optional_fields=optional_by_table.get(table_name, ()),
+            )
 
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
