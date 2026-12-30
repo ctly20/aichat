@@ -507,6 +507,32 @@ class CharacterManager:
             result.append(item)
         return result
 
+    def list_cognition_records(self, world_id, observer_character_ids=None):
+        """Fetch persisted directed cognition rows in one query for context and graph rendering."""
+        query = "SELECT * FROM character_cognition WHERE world_id=?"
+        params = [world_id]
+        if observer_character_ids is not None:
+            ids = list(dict.fromkeys(
+                value for value in observer_character_ids
+                if isinstance(value, str) and value
+            ))
+            if not ids:
+                return []
+            placeholders = ",".join("?" for _ in ids)
+            query += f" AND observer_character_id IN ({placeholders})"
+            params.extend(ids)
+        query += " ORDER BY updated_at DESC"
+        with self.db.connect() as c:
+            rows = c.execute(query, params).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["known_facts"] = self._decode_json_list(item.get("facts_json"))
+            item["beliefs"] = self._decode_json_list(item.get("beliefs_json"))
+            item["source_event_ids"] = self._decode_json_list(item.get("source_event_ids_json"))
+            result.append(item)
+        return result
+
     def update_character_cognition(
         self, world_id, observer_character_id, target_character_id, *,
         awareness=None, impression=None, known_facts=None, beliefs=None,
