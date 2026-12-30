@@ -132,14 +132,29 @@ class ManualCompressor:
             "protected_hard_rules":hard_rules,"protected_character_profiles":protected_characters,
             "protected_recent_dialogue":recent_messages,"events":events},ensure_ascii=False)
         raw=self.api.chat(self.model["model_id"],[{"role":"system","content":COMPRESSION_PROMPT},{"role":"user","content":payload}],temperature=0,max_tokens=self.model.get("max_output_tokens",2048))
-        parsed=parse_json_object(raw)
-        required={"world_state","timeline","characters","events","unresolved_hooks","protected_hard_rules","recent_important_quotes","unknowns"}
-        missing=required-set(parsed)
-        if missing: raise ValueError("压缩结果缺少必要字段："+"、".join(sorted(missing)))
-        return {"world_id":world_id,"event_ids":[r["event_id"] for r in rows],"summary":parsed,"source_events":events}
+        parsed = validate_compressed_summary(parse_json_object(raw), hard_rules)
+        return {"world_id":world_id,"event_ids":[r["event_id"] for r in rows],
+                "summary":parsed,"source_events":events}
+
     def confirm(self, preview, source="manual"):
-        world_id=preview["world_id"]; event_ids=preview["event_ids"]
-        if not event_ids: raise ValueError("压缩预览没有关联事件")
+        if not isinstance(preview, dict):
+            raise ValueError("压缩预览格式无效")
+        world_id=preview.get("world_id")
+        event_ids=preview.get("event_ids")
+        if not isinstance(world_id, str) or not world_id:
+            raise ValueError("压缩预览缺少有效世界 ID")
+        if not isinstance(event_ids, list) or not event_ids or len(event_ids) > 8:
+            raise ValueError("压缩预览必须关联 1 至 8 个事件")
+        if any(not isinstance(event_id, str) or not event_id for event_id in event_ids):
+            raise ValueError("压缩预览包含无效事件 ID")
+        if len(set(event_ids)) != len(event_ids):
+            raise ValueError("压缩预览包含重复事件 ID")
+        with self.db.connect() as c:
+            hard_rules=[dict(r) for r in c.execute(
+                "SELECT title,content FROM world_lore WHERE world_id=? AND rule_type='hard' AND learning_status='learned'",
+                (world_id,),
+            ).fetchall()]
+        summary = validate_compressed_summary(preview.get("summary"), hard_rules)
         placeholders=",".join("?" for _ in event_ids)
         with self.db.connect() as c:
             valid=c.execute(f"SELECT COUNT(*) n FROM world_events WHERE world_id=? AND compressed=0 AND event_id IN ({placeholders})",[world_id,*event_ids]).fetchone()["n"]
@@ -153,9 +168,9 @@ class ManualCompressor:
         job_id="compress_"+uuid.uuid4().hex[:12]
         with self.db.connect() as c:
             c.execute("INSERT INTO compression_jobs(job_id,world_id,status,preview_json,before_snapshot_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
-                      (job_id,world_id,f"completed_{source}",json.dumps(preview["summary"],ensure_ascii=False),before,now_iso(),now_iso()))
+                      (job_id,world_id,f"completed_{source}",json.dumps(summary,ensure_ascii=False),before,now_iso(),now_iso()))
             c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,1,?)",
-                      (summary_id,world_id,json.dumps(preview["summary"],ensure_ascii=False),json.dumps(event_ids),now_iso()))
+                      (summary_id,world_id,json.dumps(summary,ensure_ascii=False),json.dumps(event_ids),now_iso()))
             for eid in event_ids:
                 c.execute("UPDATE world_events SET compressed=1 WHERE world_id=? AND event_id=?",(world_id,eid))
         return {"summary_id":summary_id,"rollback_snapshot_id":before}
