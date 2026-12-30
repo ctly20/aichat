@@ -97,11 +97,12 @@ class LocalRuntimeAssetTests(unittest.TestCase):
         manager = LocalRuntimeManager()
         manager.process = ExitedProcess()
         manager.current_model_path = "old.gguf"
-        manager.log_handle = MagicMock()
+        log_handle = MagicMock()
+        manager.log_handle = log_handle
         manager.stop_server()
         self.assertIsNone(manager.process)
         self.assertIsNone(manager.current_model_path)
-        manager.log_handle.close.assert_called_once()
+        log_handle.close.assert_called_once()
         self.assertIsNone(manager.log_handle)
 
     def test_manual_runtime_closes_log_when_process_launch_fails(self):
