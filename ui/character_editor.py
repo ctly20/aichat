@@ -291,6 +291,7 @@ class CharacterEditor(QDialog):
         refresh.clicked.connect(self._load_cognition_list)
         layout.addWidget(refresh)
         self.cognition_list.currentItemChanged.connect(self._show_cognition)
+        self._show_cognition(self.cognition_list.currentItem())
         return page
 
     def _load_cognition_list(self):
