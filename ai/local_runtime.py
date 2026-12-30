@@ -310,15 +310,35 @@ class LocalRuntimeManager:
         process = self.process
         self.process = None
         self.current_model_path = None
-        if process and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                process.kill()
-        if self.log_handle:
-            try:
-                self.log_handle.close()
-            except Exception:
-                pass
-            self.log_handle = None
+        try:
+            if process is not None:
+                try:
+                    running = process.poll() is None
+                except Exception:
+                    running = False
+                if running:
+                    try:
+                        process.terminate()
+                    except OSError:
+                        # The process may have exited between poll() and terminate().
+                        pass
+                    try:
+                        process.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            process.kill()
+                        except OSError:
+                            pass
+                        try:
+                            process.wait(timeout=5)
+                        except (subprocess.TimeoutExpired, OSError):
+                            pass
+                    except OSError:
+                        pass
+        finally:
+            if self.log_handle:
+                try:
+                    self.log_handle.close()
+                except Exception:
+                    pass
+                self.log_handle = None
