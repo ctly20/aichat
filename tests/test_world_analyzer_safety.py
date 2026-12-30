@@ -37,7 +37,7 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
                         {"name": "新NPC", "confidence": 0.95,
                          "core": {"age": {"unexpected": True}, "identity": ["not", "text"],
                                   "talents": "not-an-array"},
-                         "dynamic": {"affection": float("inf"),
+                         "dynamic": {"affection": "Infinity",
                                      "current_location": ["not", "text"],
                                      "injuries": "not-an-array", "goals": [{"unexpected": True}],
                                      "schedule": [{"time": "99:99", "location": "错误"}]}},
