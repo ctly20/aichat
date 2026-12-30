@@ -2,25 +2,69 @@ import json, uuid
 from core.database import now_iso
 
 class PluginManager:
+    TEXT_FIELDS = ("character_name", "identity", "description", "detailed_description", "call_name", "title")
+
     def __init__(self, db): self.db=db
+
+    @classmethod
+    def _normalize_definition(cls, name, definition):
+        if not isinstance(definition, dict):
+            raise ValueError("人物卡内容必须是 JSON 对象")
+        clean = dict(definition)
+        for field in cls.TEXT_FIELDS:
+            value = clean.get(field)
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"人物卡字段 {field} 必须是文本")
+            if isinstance(value, str):
+                clean[field] = value.strip()[:4000]
+        clean["character_name"] = clean.get("character_name") or name
+        profiles = clean.get("personality_profiles", [])
+        if not isinstance(profiles, list) or any(not isinstance(value, str) for value in profiles):
+            raise ValueError("personality_profiles 必须是字符串数组")
+        clean["personality_profiles"] = list(dict.fromkeys(
+            value.strip()[:100] for value in profiles if value.strip()
+        ))[:30]
+        definitions = clean.get("profile_definitions", {})
+        if not isinstance(definitions, dict):
+            raise ValueError("profile_definitions 必须是 JSON 对象")
+        normalized_definitions = {}
+        for key, value in definitions.items():
+            if not isinstance(key, str) or not isinstance(value, str):
+                raise ValueError("人设档位详细设定必须是字符串键值")
+            if key.strip():
+                normalized_definitions[key.strip()[:100]] = value.strip()[:4000]
+        clean["profile_definitions"] = normalized_definitions
+        return clean
+
     def create_character_card(self, name, definition):
-        if not name or not str(name).strip(): raise ValueError("人物卡名称不能为空")
-        if not isinstance(definition,dict): raise ValueError("人物卡内容必须是 JSON 对象")
-        profiles=definition.get("personality_profiles",[])
-        if not isinstance(profiles,list): raise ValueError("personality_profiles 必须是数组")
-        if not isinstance(definition.get("profile_definitions",{}),dict): raise ValueError("profile_definitions 必须是 JSON 对象")
+        name = str(name or "").strip()
+        if not name:
+            raise ValueError("人物卡名称不能为空")
+        definition = self._normalize_definition(name, definition)
         pid="plug_"+uuid.uuid4().hex[:12]; now=now_iso()
         with self.db.connect() as c:
             c.execute("INSERT INTO plugins(plugin_id,name,plugin_type,definition_json,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                       (pid,name,"character_card",json.dumps(definition,ensure_ascii=False),now,now))
         return pid
+
     def list(self):
         with self.db.connect() as c: rows=c.execute("SELECT * FROM plugins ORDER BY name").fetchall()
-        return [{**dict(r),"definition":json.loads(r["definition_json"])} for r in rows]
+        result = []
+        for row in rows:
+            try:
+                definition = json.loads(row["definition_json"])
+            except (TypeError, ValueError):
+                definition = {}
+            if not isinstance(definition, dict):
+                definition = {}
+            result.append({**dict(row), "definition": definition})
+        return result
+
     def update_character_card(self, plugin_id, name, definition):
-        if not name or not str(name).strip(): raise ValueError("人物卡名称不能为空")
-        if not isinstance(definition,dict) or not isinstance(definition.get("personality_profiles",[]),list) or not isinstance(definition.get("profile_definitions",{}),dict):
-            raise ValueError("人物卡结构无效")
+        name = str(name or "").strip()
+        if not name:
+            raise ValueError("人物卡名称不能为空")
+        definition = self._normalize_definition(name, definition)
         with self.db.connect() as c:
             cur=c.execute("UPDATE plugins SET name=?,definition_json=?,updated_at=? WHERE plugin_id=? AND plugin_type='character_card'",
                           (name,json.dumps(definition,ensure_ascii=False),now_iso(),plugin_id))
