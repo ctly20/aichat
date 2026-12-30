@@ -251,6 +251,13 @@ class CharacterManager:
                 (world_id, remove_id, remove_id),
             ).fetchall()
             awareness_rank = {"unknown": 0, "heard_of": 1, "met": 2, "acquainted": 3}
+            def claim_score(claim):
+                try:
+                    value = float(claim.get("confidence", 0) or 0)
+                    return value if math.isfinite(value) else 0.0
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    return 0.0
+
             def merge_claim_json(left_raw, right_raw):
                 try: left_values = json.loads(left_raw or "[]")
                 except (TypeError, ValueError): left_values = []
@@ -263,7 +270,7 @@ class CharacterManager:
                         if content and (
                             content not in merged
                             or claim.get("status") == "corrected"
-                            or float(claim.get("confidence", 0) or 0) >= float(merged[content].get("confidence", 0) or 0)
+                            or claim_score(claim) >= claim_score(merged[content])
                         ):
                             merged[content] = claim
                 return list(merged.values())[-12:]
@@ -283,15 +290,19 @@ class CharacterManager:
                     (world_id, new_observer, new_target),
                 ).fetchone()
                 if existing:
-                    old_rank = awareness_rank.get(cognition["awareness"], 0)
-                    new_rank = awareness_rank.get(existing["awareness"], 0)
-                    awareness = cognition["awareness"] if old_rank > new_rank else existing["awareness"]
+                    old_awareness = cognition["awareness"] if cognition["awareness"] in awareness_rank else "unknown"
+                    new_awareness = existing["awareness"] if existing["awareness"] in awareness_rank else "unknown"
+                    old_rank = awareness_rank.get(old_awareness, 0)
+                    new_rank = awareness_rank.get(new_awareness, 0)
+                    awareness = old_awareness if old_rank > new_rank else new_awareness
                     try:
                         old_events = json.loads(cognition["source_event_ids_json"] or "[]")
                     except (TypeError, ValueError): old_events = []
                     try:
                         new_events = json.loads(existing["source_event_ids_json"] or "[]")
                     except (TypeError, ValueError): new_events = []
+                    if not isinstance(old_events, list): old_events = []
+                    if not isinstance(new_events, list): new_events = []
                     event_ids = list(dict.fromkeys(
                         [x for x in new_events + old_events if isinstance(x, str) and x]
                     ))[-30:]
@@ -304,7 +315,8 @@ class CharacterManager:
                             awareness, existing["impression"] or cognition["impression"],
                             json.dumps(merge_claim_json(existing["facts_json"], cognition["facts_json"]), ensure_ascii=False),
                             json.dumps(merge_claim_json(existing["beliefs_json"], cognition["beliefs_json"]), ensure_ascii=False),
-                            source, max(float(existing["confidence"] or 0), float(cognition["confidence"] or 0)),
+                            source, max(claim_score({"confidence": existing["confidence"]}),
+                                        claim_score({"confidence": cognition["confidence"]})),
                             json.dumps(event_ids, ensure_ascii=False), now_iso(),
                             world_id, new_observer, new_target,
                         ),
