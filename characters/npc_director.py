@@ -157,16 +157,49 @@ class NPCDirector:
             if not character or character.get("ignored"):
                 continue
             dynamic = character["dynamic"]
-            manual = set(dynamic.get("_npc_manual_fields", [])) | set(dynamic.get("_manual_fields", []))
+            manual_values = []
+            for lock_field in ("_npc_manual_fields", "_manual_fields"):
+                values = dynamic.get(lock_field, [])
+                if isinstance(values, (list, tuple, set)):
+                    manual_values.extend(value for value in values if isinstance(value, str))
+            manual = set(manual_values)
             fields = {}
             for key in allowed:
                 value = item.get(key)
-                if key not in manual and value not in (None, "", "未知"):
-                    if key in {"goals", "knowledge"}:
-                        if isinstance(value, list):
-                            fields[key] = [str(x).strip()[:300] for x in value[:8] if str(x).strip()]
-                    else:
-                        fields[key] = str(value).strip()[:500]
+                if key in manual or value is None or value == "" or value == "未知":
+                    continue
+                if key in {"goals", "knowledge"}:
+                    if isinstance(value, list):
+                        fields[key] = [
+                            str(x).strip()[:300] for x in value[:8]
+                            if isinstance(x, str) and x.strip()
+                        ]
+                elif key == "schedule":
+                    if isinstance(value, str):
+                        fields[key] = value.strip()[:1000]
+                    elif isinstance(value, list):
+                        entries = []
+                        for entry in value[:24]:
+                            if not isinstance(entry, dict):
+                                continue
+                            try:
+                                hour_text, minute_text = str(entry.get("time", "")).split(":", 1)
+                                hour, minute = int(hour_text), int(minute_text)
+                            except (TypeError, ValueError):
+                                continue
+                            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                                continue
+                            clean = {"time": f"{hour:02d}:{minute:02d}"}
+                            for field in ("location", "activity", "description"):
+                                text = entry.get(field)
+                                if isinstance(text, str) and text.strip():
+                                    clean[field] = text.strip()[:300]
+                            entries.append(clean)
+                        fields[key] = entries
+                elif isinstance(value, str):
+                    fields[key] = value.strip()[:500]
+                elif key == "autonomy_enabled" and isinstance(value, bool):
+                    fields[key] = value
             if fields:
                 self.characters.update_npc_profile(world_id, character["character_id"], fields, source=source)
                 changed += 1
