@@ -227,13 +227,14 @@ class CharacterNPCSystemTests(unittest.TestCase):
         keep = self.manager.create(
             self.world_id, "艾琳",
             {"name": "艾琳"},
-            {"goals": ["守护家人"], "_npc_manual_fields": ["goals"]},
+            {"goals": ["守护家人"], "current_location": "未知", "_npc_manual_fields": ["goals", "current_location"]},
         )
         duplicate = self.manager.create(
             self.world_id, "艾琳（重复）",
             {"name": "艾琳（重复）"},
             {
                 "current_intention": "守住地下室入口",
+                "current_location": "地下室",
                 "_npc_manual_fields": ["current_intention"],
                 "_manual_fields": [{"malformed": "metadata"}],
             },
@@ -247,6 +248,7 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(
             merged["dynamic"]["current_intention"], "守住地下室入口"
         )
+        self.assertEqual(merged["dynamic"]["current_location"], "未知")
         self.assertEqual(
             set(merged["dynamic"]["_npc_manual_fields"]),
             {"goals", "current_intention"},
