@@ -401,9 +401,20 @@ class BackupManager:
                         "summary_id", "summary_json", "source_event_ids", "version", "created_at"
                     }.issubset(old_summary):
                         raise ValueError("导入数据无效：撤销快照包含不完整摘要")
+                    old_summary_id = old_summary["summary_id"]
+                    if not isinstance(old_summary_id, str) or not isinstance(old_summary["summary_json"], str):
+                        raise ValueError("导入数据无效：撤销快照摘要字段类型无效")
+                    if not isinstance(old_summary["source_event_ids"], str):
+                        raise ValueError("导入数据无效：撤销快照来源事件字段无效")
+                    try:
+                        parsed_old_summary = json.loads(old_summary["summary_json"])
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("导入数据无效：撤销快照摘要 JSON 无效") from exc
+                    if not isinstance(parsed_old_summary, dict):
+                        raise ValueError("导入数据无效：撤销快照摘要必须是对象")
                     old_summary["summary_id"] = summary_map.get(
-                        old_summary["summary_id"],
-                        "sum_import_" + import_tag + "_" + str(old_summary["summary_id"])[-8:],
+                        old_summary_id,
+                        "sum_import_" + import_tag + "_" + old_summary_id[-8:],
                     )
                     try:
                         old_ids=json.loads(old_summary["source_event_ids"] or "[]")
