@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from urllib.parse import urlparse
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
     QPushButton, QFormLayout, QLineEdit, QDoubleSpinBox, QSpinBox, QCheckBox, QTextEdit,
@@ -64,10 +65,32 @@ def parse_imported_model_configs(data, local_only=False):
         }
         if not cfg["display_name"] or not cfg["base_url"] or not cfg["model_id"]:
             continue
-        if not isinstance(provider, str):
+        if not isinstance(provider, str) or provider not in {value for _, value in PROVIDERS}:
             raise ValueError(f"第 {index + 1} 条模型配置的服务类型无效")
         if local_only and not provider.startswith("local_"):
             continue
+        if not isinstance(cfg["display_name"], str) or not isinstance(cfg["model_id"], str):
+            raise ValueError(f"第 {index + 1} 条模型配置的名称或模型 ID 无效")
+        cfg["display_name"] = cfg["display_name"].strip()
+        cfg["model_id"] = cfg["model_id"].strip()
+        cfg["base_url"] = cfg["base_url"].strip() if isinstance(cfg["base_url"], str) else ""
+        parsed_url = urlparse(cfg["base_url"])
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            raise ValueError(f"第 {index + 1} 条模型配置的 Base URL 必须是有效 HTTP/HTTPS 地址")
+        def parse_flag(value, field):
+            if isinstance(value, bool):
+                return value
+            if isinstance(value, int) and value in (0, 1):
+                return bool(value)
+            if isinstance(value, str):
+                normalized = value.strip().casefold()
+                if normalized in ("true", "1", "yes", "on"):
+                    return True
+                if normalized in ("false", "0", "no", "off"):
+                    return False
+            raise ValueError(f"第 {index + 1} 条模型配置的 {field} 必须是布尔值")
+        cfg["enabled"] = parse_flag(cfg["enabled"], "启用状态")
+        cfg["is_default"] = parse_flag(cfg["is_default"], "默认状态")
         try:
             cfg["temperature"] = float(cfg["temperature"])
             cfg["max_output_tokens"] = int(cfg["max_output_tokens"])
