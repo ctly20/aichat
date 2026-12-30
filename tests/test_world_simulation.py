@@ -99,6 +99,17 @@ class WorldSimulationTests(unittest.TestCase):
         snapshot = self.sim.get_snapshot(self.world_id)
         self.assertNotIn(future_id, snapshot["active_events"])
 
+    def test_malformed_world_state_collections_are_safely_normalized(self):
+        state = self.sim.states.get_state(self.world_id)
+        state["active_events"] = {"unexpected": "mapping"}
+        state["unresolved_hooks"] = None
+        state["weather"] = "broken"
+        self.sim.states.save_state(self.world_id, state)
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertEqual(snapshot["active_events"], [])
+        self.assertEqual(snapshot["unresolved_hooks"], [])
+        self.assertEqual(snapshot["weather"]["kind"], "晴")
+
     def test_invalid_clock_values_fall_back_to_safe_defaults(self):
         state = self.sim.states.get_state(self.world_id)
         state["world_clock"] = {
