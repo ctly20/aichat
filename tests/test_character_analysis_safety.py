@@ -1,0 +1,91 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.database import Database
+from characters.character_manager import CharacterManager
+
+
+class CharacterAnalysisSafetyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Database(Path(self.temp.name) / "world.db")
+        self.world_id = self.db.active_world()["world_id"]
+        self.manager = CharacterManager(self.db)
+
+    def _character(self, dynamic):
+        return self.manager.create(self.world_id, "艾琳", {"name": "艾琳"}, dynamic)
+
+    def test_analysis_respects_both_manual_lock_sets(self):
+        cid = self._character({
+            "goals": ["玩家设定目标"],
+            "current_location": "地下室",
+            "_manual_fields": ["current_location"],
+            "_npc_manual_fields": ["goals"],
+        })
+        self.manager.apply_analysis_update(
+            self.world_id, cid,
+            proposed={"goals": ["AI目标"], "current_location": "花园",
+                      "current_state": "正在调查"},
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["goals"], ["玩家设定目标"])
+        self.assertEqual(dynamic["current_location"], "地下室")
+        self.assertEqual(dynamic["current_state"], "正在调查")
+
+    def test_affection_delta_is_bounded_and_manual_affection_is_locked(self):
+        cid = self._character({"affection": 95})
+        self.manager.apply_analysis_update(self.world_id, cid, patch={"affection_delta": 99})
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["affection"], 100)
+        self.manager.apply_analysis_update(self.world_id, cid, patch={"affection_delta": -99})
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["affection"], 90)
+
+        locked = self._character({"affection": 35, "_npc_manual_fields": ["affection"]})
+        self.manager.apply_analysis_update(self.world_id, locked, patch={"affection_delta": 8})
+        dynamic = next(x["dynamic"] for x in self.manager.list_world(self.world_id)
+                       if x["character_id"] == locked)
+        self.assertEqual(dynamic["affection"], 35)
+
+    def test_invalid_types_and_boolean_affection_delta_are_ignored(self):
+        cid = self._character({"affection": 10, "goals": ["原目标"]})
+        self.manager.apply_analysis_update(
+            self.world_id, cid,
+            proposed={"goals": "不合法列表", "current_location": ["不合法地点"]},
+            patch={"affection_delta": True, "inventory": "不合法物品"},
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["affection"], 10)
+        self.assertEqual(dynamic["goals"], ["原目标"])
+        self.assertNotIn("current_location", dynamic)
+        self.assertNotIn("inventory", dynamic)
+
+    def test_malformed_manual_lock_metadata_does_not_crash_analysis(self):
+        cid = self._character({
+            "current_location": "厨房",
+            "_manual_fields": None,
+            "_npc_manual_fields": "not-a-list",
+        })
+        self.manager.apply_analysis_update(
+            self.world_id, cid, proposed={"current_location": "花园"}
+        )
+        dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
+        self.assertEqual(dynamic["current_location"], "花园")
+
+    def test_updates_are_world_scoped(self):
+        cid = self._character({"current_location": "厨房"})
+        other = self.db.create_world("隔离世界", activate=False)
+        with self.assertRaises(ValueError):
+            self.manager.apply_analysis_update(
+                other, cid, proposed={"current_location": "花园"}
+            )
+        self.assertEqual(
+            self.manager.list_world(self.world_id)[0]["dynamic"]["current_location"],
+            "厨房",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

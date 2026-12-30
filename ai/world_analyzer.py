@@ -57,19 +57,18 @@ class WorldAnalyzer:
                         if core.get(k) in (None,'','未知',[]) and v not in (None,'','未知',[]): core[k]=v
                     core.setdefault('source_priority','auto')
                     manager.update_core(world_id,old['character_id'],core,source='auto')
-                dynamic=old['dynamic']; manual_fields=set(dynamic.get('_manual_fields',[])) | set(dynamic.get('_npc_manual_fields',[]))
-                for k,v in item_dynamic.items():
-                    if k=="affection": continue  # 既有角色好感度只能通过有依据且限幅的 delta 更新。
-                    if k=="current_personality_stage":
-                        allowed=plugin_profiles_by_id.get(old['character_id'],[])
-                        if allowed and v not in allowed: continue
-                    if k not in manual_fields and v not in (None,'未知',''):
-                        if k in ("goals","knowledge"):
-                            if isinstance(v,list): dynamic[k]=[str(x).strip()[:300] for x in v[:12] if str(x).strip()]
-                        elif k in ("current_intention","schedule"):
-                            dynamic[k]=str(v).strip()[:1000]
-                        else: dynamic[k]=v
-                manager.update_dynamic(world_id,old['character_id'],dynamic)
+                proposed_dynamic=dict(item_dynamic)
+                stage=proposed_dynamic.get("current_personality_stage")
+                if stage:
+                    allowed=plugin_profiles_by_id.get(old['character_id'],[])
+                    if allowed and stage not in allowed:
+                        proposed_dynamic.pop("current_personality_stage",None)
+                manager.apply_analysis_update(world_id,old['character_id'],proposed=proposed_dynamic)
+                old['dynamic']=next(
+                    (x['dynamic'] for x in manager.list_world(world_id,include_ignored=True)
+                     if x['character_id']==old['character_id']),
+                    old['dynamic'],
+                )
             else:
                 new_core=item_core; new_core.setdefault('name',name); new_core.setdefault('source_priority','auto')
                 new_dynamic=item_dynamic
@@ -145,16 +144,11 @@ class WorldAnalyzer:
             if not isinstance(change,dict): continue
             found=by_name.get(str(change.get('name') or '').casefold())
             if not found or found.get('ignored'): continue
-            dynamic=found.get('dynamic',{})
-            manual_fields=set(dynamic.get('_manual_fields',[]))
-            delta=change.get('affection_delta')
-            if 'affection' not in manual_fields and isinstance(delta,(int,float)) and not isinstance(delta,bool):
-                try: current_affection=int(dynamic.get('affection',0) or 0)
-                except (TypeError,ValueError): current_affection=0
-                dynamic['affection']=max(-100,min(100,current_affection+max(-10,min(10,int(delta)))))
-            for k in ('opinion_of_player','relationship_progress','current_state','current_location','injuries','inventory'):
-                if k not in manual_fields and change.get(k) is not None: dynamic[k]=change[k]
-            manager.update_dynamic(world_id,found['character_id'],dynamic)
+            manager.apply_analysis_update(
+                world_id,
+                found['character_id'],
+                patch=change,
+            )
         for character in manager.list_world(world_id,include_ignored=True):
             manager.set_active(world_id,character['character_id'],character['character_id'] in active_ids)
         return data
