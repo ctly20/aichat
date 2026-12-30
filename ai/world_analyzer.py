@@ -217,6 +217,10 @@ class WorldAnalyzer:
             elif v not in (None,'未知',''): state[k]=v
         existing_hooks=state.get('unresolved_hooks',[])
         if not isinstance(existing_hooks,list): existing_hooks=[]
+        existing_hooks = [
+            value.strip()[:500] for value in existing_hooks
+            if isinstance(value, str) and value.strip()
+        ]
         resolved_values=patch.get('resolved_hooks',[]) or []
         added=patch.get('unresolved_hooks',[]) or []
         if not isinstance(resolved_values,list): resolved_values=[]
