@@ -53,6 +53,16 @@ class SceneContextScopeTests(unittest.TestCase):
         )
         self.assertEqual(participants, set())
 
+    def test_mentioned_off_scene_npc_is_reference_only(self):
+        packet = ContextBuilder(self.db).build(
+            self.world_id, 8192, 1024, memory_query="我想起远处角色曾经说过的话"
+        )
+        sections = packet["sections"]
+        self.assertIn("远处角色", sections["off_scene_character_references"])
+        self.assertNotIn("远处角色", sections["scene_presence"])
+        self.assertNotIn("远处角色", sections["character_state"])
+        self.assertEqual(packet["usage"]["selection"]["off_scene_references"], 1)
+
     def test_scene_change_drops_stale_participants_and_uses_new_location(self):
         location, participants = _resolve_scene_scope(
             self.manager.list_world(self.world_id),
