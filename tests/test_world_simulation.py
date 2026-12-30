@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -98,6 +99,91 @@ class WorldSimulationTests(unittest.TestCase):
         self.sim.advance(self.world_id, 2 * 1440)
         snapshot = self.sim.get_snapshot(self.world_id)
         self.assertNotIn(future_id, snapshot["active_events"])
+
+    def test_event_listing_skips_malformed_records_without_crashing(self):
+        event_id = self.sim._record_event(
+            self.world_id, {"summary": "正常事件"}
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) "
+                "VALUES(?,?,?,?,?)",
+                ("broken-event", self.world_id, "{broken", 0, "2026-01-01T00:00:00+00:00"),
+            )
+        events = self.sim.states.list_events(self.world_id)
+        self.assertTrue(any(event.get("event_id") == event_id for event in events))
+        self.assertFalse(any(event.get("event_id") == "broken-event" for event in events))
+
+    def test_event_creation_ignores_malformed_participant_collection(self):
+        event_id = self.sim.states.create_event(
+            self.world_id, {"summary": "无效参与者集合", "participants": None}
+        )
+        event = next(
+            item for item in self.sim.states.list_events(self.world_id)
+            if item.get("event_id") == event_id
+        )
+        self.assertEqual(event["participants"], [])
+
+    def test_malformed_world_state_collections_are_safely_normalized(self):
+        state = self.sim.states.get_state(self.world_id)
+        state["active_events"] = {"unexpected": "mapping"}
+        state["unresolved_hooks"] = None
+        state["weather"] = "broken"
+        self.sim.states.save_state(self.world_id, state)
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertEqual(snapshot["active_events"], [])
+        self.assertEqual(snapshot["unresolved_hooks"], [])
+        self.assertEqual(snapshot["weather"]["kind"], "晴")
+
+    def test_invalid_clock_values_fall_back_to_safe_defaults(self):
+        state = self.sim.states.get_state(self.world_id)
+        state["world_clock"] = {
+            "day": "not-a-day", "minute_of_day": None,
+            "minutes_per_turn": "invalid", "paused": "false",
+        }
+        self.sim.states.save_state(self.world_id, state)
+        snapshot = self.sim.get_snapshot(self.world_id)
+        self.assertEqual(snapshot["clock"]["day"], 1)
+        self.assertEqual(snapshot["clock"]["minute_of_day"], 480)
+        self.assertEqual(snapshot["clock"]["minutes_per_turn"], 10)
+        self.assertFalse(snapshot["clock"]["paused"])
+
+    def test_resolve_event_rolls_back_if_world_state_is_corrupt(self):
+        event_id = self.sim.schedule_event(
+            self.world_id, {"summary": "待结算事件"}, trigger_day=1
+        )
+        state = self.sim.states.get_state(self.world_id)
+        state["active_events"] = [event_id]
+        self.sim.states.save_state(self.world_id, state)
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE world_states SET state_json=? WHERE world_id=?",
+                ("{broken", self.world_id),
+            )
+        with self.assertRaisesRegex(ValueError, "世界状态数据损坏"):
+            self.sim.resolve_event(self.world_id, event_id, "完成")
+        with self.db.connect() as connection:
+            row = connection.execute(
+                "SELECT event_json FROM world_events WHERE event_id=?", (event_id,)
+            ).fetchone()
+        self.assertFalse(json.loads(row["event_json"]).get("resolved", False))
+
+    def test_world_simulation_ignores_out_of_range_npc_schedule_times(self):
+        from characters.character_manager import CharacterManager
+        manager = CharacterManager(self.db)
+        character_id = manager.create(
+            self.world_id, "女仆", {"name": "女仆"},
+            {"current_location": "大厅", "schedule": [
+                {"time": "-1:00", "location": "错误地点", "activity": "错误活动"},
+                {"time": "99:99", "location": "另一个错误地点"},
+            ]},
+        )
+        self.sim._apply_schedules(self.world_id, {"minute_of_day": 600})
+        character = next(
+            item for item in manager.list_world(self.world_id)
+            if item["character_id"] == character_id
+        )
+        self.assertEqual(character["dynamic"]["current_location"], "大厅")
 
     def test_world_isolation(self):
         other = self.db.create_world("另一个世界", activate=False)

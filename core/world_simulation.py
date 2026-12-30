@@ -33,8 +33,20 @@ class WorldSimulation:
         clock.setdefault("minutes_per_turn", 10)
         clock.setdefault("calendar", "通用历法")
         clock.setdefault("paused", False)
-        clock["day"] = max(1, int(clock["day"]))
-        clock["minute_of_day"] = max(0, min(1439, int(clock["minute_of_day"])))
+        try:
+            clock["day"] = max(1, int(clock["day"]))
+        except (TypeError, ValueError, OverflowError):
+            clock["day"] = 1
+        try:
+            clock["minute_of_day"] = max(0, min(1439, int(clock["minute_of_day"])))
+        except (TypeError, ValueError, OverflowError):
+            clock["minute_of_day"] = 8 * 60
+        try:
+            clock["minutes_per_turn"] = max(1, min(1440, int(clock["minutes_per_turn"])))
+        except (TypeError, ValueError, OverflowError):
+            clock["minutes_per_turn"] = 10
+        if not isinstance(clock["paused"], bool):
+            clock["paused"] = False
         return clock
 
     @staticmethod
@@ -44,13 +56,18 @@ class WorldSimulation:
     def get_snapshot(self, world_id):
         state = self.states.get_state(world_id)
         clock = self._clock(state)
+        weather = state.get("weather", dict(DEFAULT_STATE["weather"]))
+        if not isinstance(weather, dict):
+            weather = dict(DEFAULT_STATE["weather"])
+        active_events = state.get("active_events", [])
+        unresolved_hooks = state.get("unresolved_hooks", [])
         return {
             "clock": {**clock, "display": self._time_text(clock)},
-            "weather": state.get("weather", dict(DEFAULT_STATE["weather"])),
-            "current_location": state.get("current_location", "未知"),
-            "current_scene": state.get("current_scene", "未知"),
-            "active_events": state.get("active_events", []),
-            "unresolved_hooks": state.get("unresolved_hooks", [])
+            "weather": weather,
+            "current_location": str(state.get("current_location") or "未知"),
+            "current_scene": str(state.get("current_scene") or "未知"),
+            "active_events": active_events if isinstance(active_events, list) else [],
+            "unresolved_hooks": unresolved_hooks if isinstance(unresolved_hooks, list) else [],
         }
 
     def configure(self, world_id, *, minutes_per_turn=None, paused=None, calendar=None):
@@ -129,20 +146,50 @@ class WorldSimulation:
 
     def resolve_event(self, world_id, event_id, result, follow_ups=None):
         with self.db.connect() as c:
-            row = c.execute("SELECT event_json FROM world_events WHERE event_id=? AND world_id=?", (event_id, world_id)).fetchone()
-            if not row: raise ValueError("事件不存在于当前世界")
-            event = json.loads(row["event_json"])
+            row = c.execute(
+                "SELECT event_json FROM world_events WHERE event_id=? AND world_id=?",
+                (event_id, world_id),
+            ).fetchone()
+            if not row:
+                raise ValueError("事件不存在于当前世界")
+            try:
+                event = json.loads(row["event_json"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("事件数据损坏，无法安全结算") from exc
+            if not isinstance(event, dict):
+                raise ValueError("事件数据格式无效，无法安全结算")
             event["resolved"] = True
             event["resolution"] = str(result)[:2000]
             event["resolved_at"] = now_iso()
-            c.execute("UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
-                      (json.dumps(event, ensure_ascii=False), event_id, world_id))
-        # Resolved events must no longer be injected as currently active world events.
-        state = self.states.get_state(world_id)
-        active = state.get("active_events", [])
-        if isinstance(active, list):
+            c.execute(
+                "UPDATE world_events SET event_json=? WHERE event_id=? AND world_id=?",
+                (json.dumps(event, ensure_ascii=False), event_id, world_id),
+            )
+
+            # Persist event resolution and active-event removal in one transaction.
+            state_row = c.execute(
+                "SELECT state_json FROM world_states WHERE world_id=?", (world_id,)
+            ).fetchone()
+            if state_row:
+                try:
+                    state = json.loads(state_row["state_json"])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("世界状态数据损坏，无法安全结算事件") from exc
+                if not isinstance(state, dict):
+                    raise ValueError("世界状态格式无效，无法安全结算事件")
+            else:
+                state = dict(DEFAULT_STATE)
+            active = state.get("active_events", [])
+            if not isinstance(active, list):
+                active = []
             state["active_events"] = [value for value in active if value != event_id]
-            self.states.save_state(world_id, state)
+            c.execute(
+                """INSERT INTO world_states(world_id,state_json,version,updated_at)
+                VALUES(?,?,1,?) ON CONFLICT(world_id) DO UPDATE SET
+                state_json=excluded.state_json,version=world_states.version+1,
+                updated_at=excluded.updated_at""",
+                (world_id, json.dumps(state, ensure_ascii=False), now_iso()),
+            )
         created = []
         for item in (follow_ups or [])[:10]:
             if isinstance(item, dict):
@@ -174,6 +221,8 @@ class WorldSimulation:
         if due:
             state = self.states.get_state(world_id)
             active = state.get("active_events", [])
+            if not isinstance(active, list):
+                active = []
             for event_id in due:
                 if event_id not in active: active.append(event_id)
             state["active_events"] = active[-50:]
@@ -199,15 +248,23 @@ class WorldSimulation:
                 if not isinstance(entry, dict): continue
                 try:
                     hh, mm = str(entry.get("time", "")).split(":", 1)
-                    at = int(hh) * 60 + int(mm)
+                    hour, minute_value = int(hh), int(mm)
                 except (ValueError, TypeError):
                     continue
+                if not (0 <= hour <= 23 and 0 <= minute_value <= 59):
+                    continue
+                at = hour * 60 + minute_value
                 if at <= minute and at <= 1439:
                     candidates.append((at, entry))
             if not candidates: continue
             _, selected = max(candidates, key=lambda pair: pair[0])
             dynamic = item["dynamic"]
-            manual = set(dynamic.get("_manual_fields", [])) | set(dynamic.get("_npc_manual_fields", []))
+            manual_values = []
+            for field in ("_manual_fields", "_npc_manual_fields"):
+                values = dynamic.get(field, [])
+                if isinstance(values, (list, tuple, set)):
+                    manual_values.extend(value for value in values if isinstance(value, str))
+            manual = set(manual_values)
             if "current_location" not in manual and selected.get("location"):
                 dynamic["current_location"] = str(selected["location"])[:200]
             if "current_intention" not in manual and selected.get("activity"):
