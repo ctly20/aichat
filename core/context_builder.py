@@ -65,6 +65,8 @@ def _resolve_scene_scope(roster, state, event_rows):
                 event = json.loads(row["event_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
+            if not isinstance(event, dict):
+                continue
             participants = event.get("participants", [])
             if not isinstance(participants, list):
                 continue
@@ -286,9 +288,11 @@ class ContextBuilder:
         summaries = []
         for row in summary_rows:
             try:
-                summaries.append(json.loads(row["summary_json"]))
+                summary = json.loads(row["summary_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
+            if isinstance(summary, dict):
+                summaries.append(summary)
         summaries = _ranked_rows(
             summaries, memory_query,
             lambda item: json.dumps(item, ensure_ascii=False),
@@ -298,9 +302,11 @@ class ContextBuilder:
         recent_events = []
         for row in event_rows:
             try:
-                recent_events.append(json.loads(row["event_json"]))
+                event = json.loads(row["event_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
+            if isinstance(event, dict):
+                recent_events.append(event)
         # Always retain the newest three uncompressed events, then add relevant history.
         protected_events = recent_events[:3]
         older_events = _ranked_rows(
@@ -334,6 +340,8 @@ class ContextBuilder:
                 dynamic = json.loads(row["dynamic_json"])
                 core = json.loads(row["core_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            if not all(isinstance(value, dict) for value in (definition, dynamic, core)):
                 continue
             stage = dynamic.get("current_personality_stage") or row["active_profile"]
             plugin_personality.append({
