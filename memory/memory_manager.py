@@ -94,9 +94,13 @@ class MemoryManager:
             except Exception: pass
         source_ids=list(dict.fromkeys(source_ids))
         rollback={"restore_summaries":old_rows,"delete_summary_id":summary_id}
-        snapshot_id=self.create_snapshot(world_id,"summary_compaction_rollback",rollback)
+        snapshot_id="snap_"+uuid.uuid4().hex[:12]
         now=now_iso()
         with self.db.connect() as c:
+            c.execute(
+                "INSERT INTO memory_snapshots(snapshot_id,world_id,snapshot_json,source,created_at) VALUES(?,?,?,?,?)",
+                (snapshot_id,world_id,json.dumps(rollback,ensure_ascii=False),"summary_compaction_rollback",now),
+            )
             for row in old_rows:
                 c.execute("DELETE FROM memory_summaries WHERE world_id=? AND summary_id=?",(world_id,row["summary_id"]))
             c.execute("INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,1,?)",
