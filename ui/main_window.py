@@ -16,6 +16,7 @@ from core.context_builder import ContextBuilder
 from core.world_manager import WorldStateManager
 from ui.timeline_dialog import TimelineDialog
 from pathlib import Path
+from urllib.parse import urlparse
 from ai.local_runtime import LocalRuntimeManager
 from ai.local_model_manager import model_directory, scan_gguf_models
 from ui.local_runtime_worker import LocalRuntimeWorker
@@ -95,41 +96,55 @@ class MainWindow(QMainWindow):
             if self.local_runtime_manager.process is not None:
                 self.local_runtime_manager.stop_server()
             return
-        model_path = self.db.get_setting("local_model_path_" + model_id, "") or ""
-        if not model_path and str(config.get("model_id", "")).lower().endswith(".gguf"):
-            model_path = config["model_id"]
+        runtime_mode = self.db.get_setting("llama_runtime_mode_" + model_id, "managed") or "managed"
+        executable_path = self.db.get_setting("llama_runtime_executable_" + model_id, "") or ""
+        model_path = ""
+        if runtime_mode != "external":
+            model_path = self.db.get_setting("local_model_path_" + model_id, "") or ""
+            if not model_path and str(config.get("model_id", "")).lower().endswith(".gguf"):
+                model_path = config["model_id"]
 
-        # Recover the GGUF path from the configured model library when an older
-        # config only stored the model alias (rather than the absolute file path).
-        if not model_path or not Path(model_path).is_file():
-            model_alias = str(config.get("model_id", "")).strip()
-            alias_stem = Path(model_alias).stem.casefold()
-            matches = [
-                item for item in scan_gguf_models(model_directory(self.db))
-                if item["name"].casefold() == alias_stem
-                or Path(item["path"]).name.casefold() == model_alias.casefold()
-            ]
-            if matches:
-                model_path = matches[0]["path"]
-                self.db.set_setting("local_model_path_" + model_id, model_path)
+            # Recover the GGUF path from the configured model library when an older
+            # config only stored the model alias (rather than the absolute file path).
+            if not model_path or not Path(model_path).is_file():
+                model_alias = str(config.get("model_id", "")).strip()
+                alias_stem = Path(model_alias).stem.casefold()
+                matches = [
+                    item for item in scan_gguf_models(model_directory(self.db))
+                    if item["name"].casefold() == alias_stem
+                    or Path(item["path"]).name.casefold() == model_alias.casefold()
+                ]
+                if matches:
+                    model_path = matches[0]["path"]
+                    self.db.set_setting("local_model_path_" + model_id, model_path)
 
-        if not model_path or not Path(model_path).is_file():
-            if self.local_runtime_manager.process is not None:
-                self.local_runtime_manager.stop_server()
-            self.chat_hint.setText(
-                "本地 AI 尚未启动：没有找到该模型的 GGUF 文件。请在「模型管理 → 本地模型文件库」"
-                "选择模型文件并保存；之后软件会在启动时自动加载。"
-            )
-            return
+            if not model_path or not Path(model_path).is_file():
+                if self.local_runtime_manager.process is not None:
+                    self.local_runtime_manager.stop_server()
+                self.chat_hint.setText(
+                    "本地 AI 尚未启动：没有找到该模型的 GGUF 文件。请在「模型管理 → 本地模型文件库」"
+                    "选择模型文件并保存；之后软件会在启动时自动加载。"
+                )
+                return
         self.chat_hint.setText("正在准备本地 AI：检查运行环境并启动模型……首次启动可能需要下载 llama.cpp 运行组件。")
         self.send_btn.setEnabled(False)
         self.model_selector.setEnabled(False)
         self.settings_btn.setEnabled(False)
-        runtime_mode = self.db.get_setting("llama_runtime_mode_" + model_id, "managed") or "managed"
-        executable_path = self.db.get_setting("llama_runtime_executable_" + model_id, "") or ""
+        runtime_port = 9931
+        if runtime_mode == "external":
+            try:
+                parsed_base = urlparse(str(config.get("base_url", "")))
+                if parsed_base.port:
+                    runtime_port = parsed_base.port
+                elif parsed_base.scheme == "https":
+                    runtime_port = 443
+                elif parsed_base.scheme == "http":
+                    runtime_port = 80
+            except ValueError:
+                runtime_port = 9931
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
-            config.get("context_window", 8192), 9931, runtime_mode, executable_path
+            config.get("context_window", 8192), runtime_port, runtime_mode, executable_path
         )
         self.local_runtime_worker.ready.connect(lambda url, mode: self._on_local_runtime_ready(model_id, url, mode))
         self.local_runtime_worker.failed.connect(self._on_local_runtime_failed)

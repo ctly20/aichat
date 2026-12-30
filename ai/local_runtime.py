@@ -188,19 +188,21 @@ class LocalRuntimeManager:
             return False
 
     def start_server(self, model_path, model_alias, context_window=8192, port=9931, runtime_mode="managed", executable_path=""):
-        model = Path(model_path).expanduser().resolve()
-        if not model.is_file() or model.suffix.lower() != ".gguf":
-            raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
+        model = Path(model_path).expanduser().resolve() if runtime_mode != "external" else None
         base = f"http://127.0.0.1:{int(port)}"
         if self.process and self.process.poll() is None:
-            if self.current_model_path == str(model) and self._health(base):
+            if model is not None and self.current_model_path == str(model) and self._health(base):
                 return base, "本地模型已在运行"
             self.stop_server()
+        # An externally managed llama-server already owns its model. Connecting to
+        # it must not require the same GGUF file to be registered in this app.
         if runtime_mode == "external":
             if self._health(base):
                 self.server_url = base
-                return base, "已连接玩家手动启动的 llama.cpp 服务"
+                return base, "已连接外部玩家手动启动的 llama.cpp 服务"
             raise RuntimeErrorDetail(f"未检测到外部 llama.cpp 服务：{base}。请先启动 llama-server，或切换为软件自动管理。")
+        if not model.is_file() or model.suffix.lower() != ".gguf":
+            raise RuntimeErrorDetail("本地模型文件不存在，或不是 GGUF 格式。")
         if self._health(base):
             return base, "检测到已有本地模型服务"
         if not self._port_available(port):
