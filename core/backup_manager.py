@@ -380,16 +380,54 @@ class BackupManager:
                      row["active"],row["created_at"],row["updated_at"]))
             for row in tables.get("memory_snapshots",[]):
                 snapshot=json.loads(row["snapshot_json"])
-                if "restore_compressed_event_ids" in snapshot:
-                    snapshot["restore_compressed_event_ids"]=[event_map[x] for x in snapshot["restore_compressed_event_ids"] if x in event_map]
-                if snapshot.get("delete_summary_id") in summary_map:
-                    snapshot["delete_summary_id"]=summary_map[snapshot["delete_summary_id"]]
-                for old_summary in snapshot.get("restore_summaries",[]):
-                    old_summary["summary_id"]=summary_map.get(old_summary["summary_id"],"sum_import_"+import_tag+"_"+old_summary["summary_id"][-8:])
+                if not isinstance(snapshot, dict):
+                    raise ValueError("导入数据无效：记忆撤销快照必须是对象")
+                restore_event_ids = snapshot.get("restore_compressed_event_ids", [])
+                if not isinstance(restore_event_ids, list) or any(not isinstance(value, str) for value in restore_event_ids):
+                    raise ValueError("导入数据无效：撤销快照事件 ID 列表无效")
+                snapshot["restore_compressed_event_ids"] = [
+                    event_map[value] for value in restore_event_ids if value in event_map
+                ]
+                delete_summary_id = snapshot.get("delete_summary_id")
+                if delete_summary_id is not None and not isinstance(delete_summary_id, str):
+                    raise ValueError("导入数据无效：撤销快照摘要 ID 无效")
+                if delete_summary_id in summary_map:
+                    snapshot["delete_summary_id"] = summary_map[delete_summary_id]
+                restore_summaries = snapshot.get("restore_summaries", [])
+                if not isinstance(restore_summaries, list):
+                    raise ValueError("导入数据无效：撤销快照摘要列表无效")
+                for old_summary in restore_summaries:
+                    if not isinstance(old_summary, dict) or not {
+                        "summary_id", "summary_json", "source_event_ids", "version", "created_at"
+                    }.issubset(old_summary):
+                        raise ValueError("导入数据无效：撤销快照包含不完整摘要")
+                    old_summary["summary_id"] = summary_map.get(
+                        old_summary["summary_id"],
+                        "sum_import_" + import_tag + "_" + str(old_summary["summary_id"])[-8:],
+                    )
                     try:
                         old_ids=json.loads(old_summary["source_event_ids"] or "[]")
-                        old_summary["source_event_ids"]=json.dumps([event_map[x] for x in old_ids if x in event_map])
-                    except Exception: old_summary["source_event_ids"]="[]"
+                    except (TypeError, ValueError):
+                        old_ids=[]
+                    if not isinstance(old_ids, list):
+                        old_ids=[]
+                    old_summary["source_event_ids"]=json.dumps(
+                        [event_map[value] for value in old_ids if isinstance(value, str) and value in event_map]
+                    )
+                saved_world_state = snapshot.get("world_state")
+                if saved_world_state is not None:
+                    if not isinstance(saved_world_state, dict):
+                        raise ValueError("导入数据无效：撤销快照世界状态必须是对象")
+                    active = saved_world_state.get("active_events", [])
+                    saved_world_state["active_events"] = [
+                        event_map[value] for value in active
+                        if isinstance(active, list) and isinstance(value, str) and value in event_map
+                    ] if isinstance(active, list) else []
+                    participants = saved_world_state.get("scene_participant_ids", [])
+                    saved_world_state["scene_participant_ids"] = [
+                        id_map[value] for value in participants
+                        if isinstance(participants, list) and isinstance(value, str) and value in id_map
+                    ] if isinstance(participants, list) else []
                 c.execute("INSERT INTO memory_snapshots(snapshot_id,world_id,snapshot_json,source,created_at) VALUES(?,?,?,?,?)",
                           ("snap_import_"+import_tag+"_"+row["snapshot_id"][-8:],new_id,json.dumps(snapshot,ensure_ascii=False),row["source"],row["created_at"]))
             for row in payload.get("character_events",[]):
