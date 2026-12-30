@@ -44,6 +44,27 @@ class CharacterCognitionUITests(unittest.TestCase):
         editor._load_cognition_list()
         self.assertEqual(editor.cognition_list.count(), 2)
 
+    def test_character_editor_ignores_malformed_plugin_profile_data(self):
+        from plugins.plugin_manager import PluginManager
+
+        plugin_id = PluginManager(self.db).create_character_card(
+            "艾琳", {"character_name": "艾琳", "personality_profiles": ["默认"]}
+        )
+        PluginManager(self.db).install_to_world(self.world_id, plugin_id)
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
+                ('{"personality_profiles":[1,{},null]}', plugin_id),
+            )
+        character = next(
+            item for item in self.manager.list_world(self.world_id)
+            if item["character_id"] == self.a
+        )
+        editor = CharacterEditor(self.db, self.world_id, character)
+        self.addCleanup(editor.close)
+        self.assertGreater(editor.stage.count(), 0)
+        self.assertEqual(editor.stage.currentText(), "默认")
+
     def test_relationship_graph_refreshes_automatically_while_visible(self):
         graph = RelationshipGraphDialog(self.db, self.world_id)
         self.addCleanup(graph.close)
