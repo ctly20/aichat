@@ -39,6 +39,15 @@ class ModelConfigImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     parse_imported_model_configs({**base, **extra})
 
+    def test_rejects_blank_normalized_fields_and_non_text_api_keys(self):
+        base = {"name": "  ", "base_url": "http://127.0.0.1:9931/v1", "model": "test"}
+        with self.assertRaisesRegex(ValueError, "不能为空"):
+            parse_imported_model_configs(base)
+        base["name"] = "valid"
+        base["api_key"] = {"unexpected": "object"}
+        with self.assertRaisesRegex(ValueError, "API Key"):
+            parse_imported_model_configs(base)
+
     def test_rejects_invalid_token_limits(self):
         data = {"name": "invalid", "base_url": "http://127.0.0.1:9931/v1",
                 "model": "test", "context_window": 2048, "max_output_tokens": 2048}
