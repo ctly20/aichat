@@ -8,6 +8,8 @@ WORLD_TABLES={
     "chat_messages":"message_id, session_id, role, content, created_at",
     "world_characters":"character_id, core_json, dynamic_json, active, ignored, confidence, last_seen",
     "character_relationships":"relationship_id, from_character_id, to_character_id, relation_type, description, strength, status, source, updated_at",
+    "character_relationship_history":"history_id, character_id, relationship_id, related_character_id, field_name, old_value_json, new_value_json, source, created_at, source_event_ids_json",
+    "character_cognition":"observer_character_id, target_character_id, awareness, impression, facts_json, beliefs_json, source, confidence, source_event_ids_json, updated_at",
     "world_lore":"lore_id, title, content, rule_type, learning_status, word_count, priority, created_at, updated_at",
     "world_states":"state_json, version, updated_at",
     "world_events":"event_id, event_json, compressed, created_at",
@@ -50,7 +52,7 @@ class BackupManager:
             if not world: raise ValueError("世界不存在")
             payload={"format":"WorldSystemWorldExport","version":1,"world":dict(world),"tables":{}}
             for table,columns in WORLD_TABLES.items():
-                if table in {"chat_sessions","chat_messages","world_characters","character_relationships","world_lore","world_states","world_events","memory_summaries","memory_entries","memory_snapshots","world_plugin_instances"}:
+                if table in {"chat_sessions","chat_messages","world_characters","character_relationships","world_lore","world_states","world_events","memory_summaries","memory_entries","memory_snapshots","world_plugin_instances","character_relationship_history","character_cognition"}:
                     rows=c.execute(f"SELECT {columns} FROM {table} WHERE world_id=?",(world_id,)).fetchall()
                     payload["tables"][table]=[dict(r) for r in rows]
             # Include global character entities referenced by this world's local snapshots.
@@ -90,14 +92,17 @@ class BackupManager:
                 c.execute("INSERT OR IGNORE INTO world_characters(world_id,character_id,core_json,dynamic_json,active,ignored,confidence,last_seen) VALUES(?,?,?,?,?,?,?,?)",
                           (new_id,id_map[row["character_id"]],row["core_json"],row["dynamic_json"],row["active"],row["ignored"],row["confidence"],row["last_seen"]))
             session_map={}
+            relationship_map={}
             for row in tables.get("character_relationships",[]):
                 left=id_map.get(row["from_character_id"]); right=id_map.get(row["to_character_id"])
                 if left and right:
+                    new_relationship_id="rel_import_"+import_tag+"_"+row["relationship_id"][-8:]
+                    relationship_map[row["relationship_id"]]=new_relationship_id
                     c.execute("""INSERT INTO character_relationships
                         (relationship_id,world_id,from_character_id,to_character_id,relation_type,description,strength,status,source,updated_at)
                         VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                        ("rel_import_"+import_tag+"_"+row["relationship_id"][-8:],new_id,left,right,
-                         row["relation_type"],row["description"],row["strength"],row["status"],row["source"],row["updated_at"]))
+                        (new_relationship_id,new_id,left,right,row["relation_type"],row["description"],
+                         row["strength"],row["status"],row["source"],row["updated_at"]))
             for row in tables.get("chat_sessions",[]):
                 sid="session_import_"+import_tag+"_"+row["session_id"][-8:]; session_map[row["session_id"]]=sid
                 c.execute("INSERT INTO chat_sessions(session_id,world_id,title,created_at) VALUES(?,?,?,?)",(sid,new_id,row["title"],row["created_at"]))
@@ -122,6 +127,52 @@ class BackupManager:
                 for change in event_data.get("state_changes",[]):
                     if isinstance(change,dict) and change.get("character_id") in id_map: change["character_id"]=id_map[change["character_id"]]
                 c.execute("INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) VALUES(?,?,?,?,?)",(eid,new_id,json.dumps(event_data,ensure_ascii=False),row["compressed"],row["created_at"]))
+            # Restore directed relationship history and one-sided NPC cognition after event IDs are remapped.
+            for row in tables.get("character_relationship_history",[]):
+                character_id=id_map.get(row.get("character_id"))
+                if row.get("character_id") and not character_id:
+                    continue
+                related_id=id_map.get(row.get("related_character_id"), row.get("related_character_id"))
+                relationship_id=relationship_map.get(row.get("relationship_id"), row.get("relationship_id"))
+                try:
+                    old_event_ids=json.loads(row.get("source_event_ids_json") or "[]")
+                except (TypeError, ValueError):
+                    old_event_ids=[]
+                event_ids=[event_map[x] for x in old_event_ids if x in event_map]
+                c.execute(
+                    """INSERT INTO character_relationship_history(
+                        history_id,world_id,character_id,relationship_id,related_character_id,field_name,
+                        old_value_json,new_value_json,source,created_at,source_event_ids_json
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        "relhist_import_"+import_tag+"_"+row["history_id"][-8:], new_id,
+                        character_id, relationship_id, related_id, row["field_name"],
+                        row["old_value_json"], row["new_value_json"], row["source"],
+                        row["created_at"], json.dumps(event_ids, ensure_ascii=False),
+                    ),
+                )
+            for row in tables.get("character_cognition",[]):
+                observer_id=id_map.get(row.get("observer_character_id"))
+                target_id=id_map.get(row.get("target_character_id"))
+                if not observer_id or not target_id or observer_id==target_id:
+                    continue
+                try:
+                    old_event_ids=json.loads(row.get("source_event_ids_json") or "[]")
+                except (TypeError, ValueError):
+                    old_event_ids=[]
+                event_ids=[event_map[x] for x in old_event_ids if x in event_map]
+                c.execute(
+                    """INSERT INTO character_cognition(
+                        world_id,observer_character_id,target_character_id,awareness,impression,
+                        facts_json,beliefs_json,source,confidence,source_event_ids_json,updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        new_id,observer_id,target_id,row["awareness"],row["impression"],
+                        row["facts_json"],row["beliefs_json"],row["source"],row["confidence"],
+                        json.dumps(event_ids, ensure_ascii=False),row["updated_at"],
+                    ),
+                )
+
             summary_map={}
             state_row=c.execute("SELECT state_json FROM world_states WHERE world_id=?",(new_id,)).fetchone()
             if state_row:
