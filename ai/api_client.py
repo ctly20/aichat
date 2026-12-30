@@ -141,16 +141,26 @@ class OpenAICompatibleClient:
         raise APIError(f"API 响应 content 类型不受支持：{type(content).__name__}")
 
     def chat(self, model: str, messages: list[dict], temperature=0.8, max_tokens=2048):
-        if not str(model or "").strip():
+        model = str(model or "").strip()
+        if not model:
             raise ValueError("模型 ID 不能为空")
         if not isinstance(messages, list) or not messages:
             raise ValueError("聊天消息必须是非空列表")
+        if any(
+            not isinstance(message, dict)
+            or message.get("role") not in ("system", "user", "assistant", "tool")
+            or "content" not in message
+            for message in messages
+        ):
+            raise ValueError("聊天消息必须是包含有效 role 和 content 的对象数组")
         try:
             temperature = float(temperature)
+            if isinstance(max_tokens, bool):
+                raise ValueError("最大输出长度不能是布尔值")
             max_tokens = int(max_tokens)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError("温度或最大输出长度不是有效数字") from exc
-        if not 0 <= temperature <= 2 or max_tokens < 1:
+        if not math.isfinite(temperature) or not 0 <= temperature <= 2 or max_tokens < 1:
             raise ValueError("温度必须在 0 到 2 之间，最大输出长度必须大于 0")
         return self._request({
             "model": model,
