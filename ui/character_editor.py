@@ -346,7 +346,7 @@ class CharacterEditor(QDialog):
                         lines.append(f"• {content}（{source}{suffix}{status}）")
                 elif str(claim).strip():
                     lines.append(f"• {str(claim).strip()}")
-            return "\\n".join(lines) or "暂无记录"
+            return "\n".join(lines) or "暂无记录"
 
         self.cognition_facts.setPlainText(render_claims(record.get("known_facts")))
         self.cognition_beliefs.setPlainText(render_claims(record.get("beliefs")))
@@ -371,7 +371,7 @@ class CharacterEditor(QDialog):
                 event_lines.append(
                     f'{event.get("time", "时间未知")}：{event.get("summary", "相关剧情事件")}'
                 )
-        self.cognition_events.setPlainText("\\n".join(event_lines) or "暂无关联剧情来源")
+        self.cognition_events.setPlainText("\n".join(event_lines) or "暂无关联剧情来源")
 
     def _load_relationship_history(self):
         """Show an auditable, world-scoped timeline of affection and relationship changes."""
