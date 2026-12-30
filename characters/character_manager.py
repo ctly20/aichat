@@ -285,7 +285,7 @@ class CharacterManager:
                     continue
                 if key in remove_locks and key not in keep_locks:
                     keep_dynamic[key]=value
-                elif keep_dynamic.get(key) in (None,"","未知"):
+                elif key not in keep_locks and keep_dynamic.get(key) in (None,"","未知"):
                     keep_dynamic[key]=value
             for key in ("manual_experiences","recent_experiences","inventory","injuries"):
                 left=keep_dynamic.get(key,[]) or []; right=remove_dynamic.get(key,[]) or []
