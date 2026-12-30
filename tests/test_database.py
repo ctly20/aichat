@@ -439,6 +439,26 @@ class DatabaseIsolationTests(unittest.TestCase):
             {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
         )
 
+    def test_world_import_rejects_malformed_event_participant_ids(self):
+        wid = self.db.active_world()["world_id"]
+        WorldStateManager(self.db).create_event(
+            wid, {"summary": "参与者校验事件", "participants": []}
+        )
+        path = Path(self.tmp.name) / "invalid_event_participants.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        event = json.loads(payload["tables"]["world_events"][0]["event_json"])
+        event["participants"] = [{"not": "an id"}]
+        payload["tables"]["world_events"][0]["event_json"] = json.dumps(event, ensure_ascii=False)
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "participants"):
+            manager.import_world(path, "异常参与者数据")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
