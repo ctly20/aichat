@@ -165,6 +165,11 @@ class CharacterCognitionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.manager.list_character_cognitions(other_world, self.c)
         duplicate = self.manager.create(self.world_id, "角色C（重复）")
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "大厅",
+            "scene_location": "大厅",
+            "scene_participant_ids": [duplicate, self.b],
+        })
         self.manager.update_character_cognition(
             self.world_id, duplicate, self.b, awareness="heard_of",
             known_facts=["听说角色B是管家"], source="auto", confidence=0.7,
@@ -173,6 +178,9 @@ class CharacterCognitionTests(unittest.TestCase):
         merged = {row["target_character_id"]: row
                   for row in self.manager.list_character_cognitions(self.world_id, self.c)}
         self.assertEqual(merged[self.b]["awareness"], "heard_of")
+        merged_state = WorldStateManager(self.db).get_state(self.world_id)
+        self.assertIn(self.c, merged_state["scene_participant_ids"])
+        self.assertNotIn(duplicate, merged_state["scene_participant_ids"])
 
     def test_world_export_import_preserves_cognition_and_relationship_history(self):
         event_id = WorldStateManager(self.db).create_event(
@@ -189,12 +197,22 @@ class CharacterCognitionTests(unittest.TestCase):
                           "confidence": 1.0}],
             source="auto", confidence=1.0, source_event_ids=[event_id],
         )
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "大厅",
+            "scene_location": "大厅",
+            "scene_participant_ids": [self.a, self.b],
+        })
         export_path = Path(self.temp.name) / "world.json"
         backup = BackupManager(self.db)
         backup.export_world(self.world_id, export_path)
         imported_world = backup.import_world(export_path, "认知导入测试")
         imported = {item["canonical_name"]: item["character_id"]
                     for item in self.manager.list_world(imported_world)}
+        imported_state = WorldStateManager(self.db).get_state(imported_world)
+        self.assertEqual(
+            set(imported_state["scene_participant_ids"]),
+            {imported["角色A"], imported["角色B"]},
+        )
         cognition = {
             row["target_character_id"]: row
             for row in self.manager.list_character_cognitions(imported_world, imported["角色B"])
