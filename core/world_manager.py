@@ -8,10 +8,18 @@ class WorldStateManager:
     def get_state(self, world_id):
         with self.db.connect() as c:
             row=c.execute("SELECT state_json,version FROM world_states WHERE world_id=?",(world_id,)).fetchone()
-            return json.loads(row["state_json"]) if row else {
+        if not row:
+            return {
                 "current_time":"未知", "current_location":"未知", "current_scene":"初始场景",
                 "active_factions":[], "active_events":[], "unresolved_hooks":[]
             }
+        try:
+            state = json.loads(row["state_json"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("当前世界状态数据损坏，已阻止覆盖原始数据。") from exc
+        if not isinstance(state, dict):
+            raise ValueError("当前世界状态格式无效，已阻止覆盖原始数据。")
+        return state
 
     def save_state(self, world_id, state):
         payload=json.dumps(state,ensure_ascii=False)
