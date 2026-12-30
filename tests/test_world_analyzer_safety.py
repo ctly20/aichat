@@ -32,6 +32,11 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
                             "dynamic": {"current_state": "正在调查"},
                         },
                         {
+                            "name": "布尔好感NPC", "confidence": 0.95,
+                            "core": {"name": "布尔好感NPC"},
+                            "dynamic": {"affection": True},
+                        },
+                        {
                             "name": {"unexpected": "object"}, "confidence": 0.99,
                             "core": {"name": "伪造名称"},
                             "dynamic": {},
@@ -44,7 +49,7 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
                                 "talents": "not-an-array",
                             },
                             "dynamic": {
-                                "affection": True,
+                                "affection": float("inf"),
                                 "current_location": ["not", "text"],
                                 "injuries": "not-an-array",
                                 "goals": [{"unexpected": True}],
@@ -75,6 +80,8 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
         self.assertIsInstance(created["dynamic"]["goals"], list)
         self.assertEqual(created["dynamic"]["schedule"], [])
         self.assertFalse(any(item["canonical_name"].startswith("{") for item in roster))
+        boolean_npc = next(item for item in roster if item["canonical_name"] == "布尔好感NPC")
+        self.assertEqual(boolean_npc["dynamic"]["affection"], 0)
 
 
 if __name__ == "__main__":
