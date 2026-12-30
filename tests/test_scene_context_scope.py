@@ -93,6 +93,19 @@ class SceneContextScopeTests(unittest.TestCase):
         )
         self.assertIn("character_state", packet["sections"])
         self.assertEqual(packet["sections"]["plugin_personality"], "[]")
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
+                ('{"profile_definitions":[]}', plugin_id),
+            )
+            connection.execute(
+                "UPDATE world_characters SET dynamic_json=? WHERE world_id=? AND character_id=?",
+                ('{"current_personality_stage":{"invalid":"object"}}', self.world_id, self.a),
+            )
+        packet = ContextBuilder(self.db).build(
+            self.world_id, 8192, 1024, memory_query="无关内容"
+        )
+        self.assertIn('"profile_definition": {}', packet["sections"]["plugin_personality"])
 
     def test_analyzer_accumulates_participants_from_multiple_events_in_same_scene(self):
         class FakeAPI:
