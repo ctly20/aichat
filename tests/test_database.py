@@ -262,6 +262,204 @@ class DatabaseIsolationTests(unittest.TestCase):
         self.assertEqual(row["rule_type"],"soft")
         packet=ContextBuilder(self.db).build(imported,8192,1024,memory_query="异常类型规则")
         self.assertIn("异常类型规则",packet["sections"]["soft_lore"])
+    def test_world_import_rejects_malformed_character_and_memory_json_atomically(self):
+        from memory.long_term_memory import LongTermMemory
+
+        wid = self.db.active_world()["world_id"]
+        CharacterManager(self.db).create(
+            wid, "导入校验角色", {"name": "导入校验角色"}, {"current_state": "正常"}
+        )
+        LongTermMemory(self.db).add(
+            wid, "导入校验记忆", "记忆内容", tags=["测试"]
+        )
+        path = Path(self.tmp.name) / "malformed_json_world.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["world_characters"][0]["dynamic_json"] = "{broken"
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "dynamic_json"):
+            manager.import_world(path, "损坏角色数据")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
+        manager.export_world(wid, path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["memory_entries"][0]["tags_json"] = "not-json"
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "tags_json"):
+            manager.import_world(path, "损坏记忆数据")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
+    def test_world_import_rejects_invalid_nested_character_types_atomically(self):
+        wid = self.db.active_world()["world_id"]
+        CharacterManager(self.db).create(
+            wid, "异常好感度角色", {"name": "异常好感度角色"},
+            {"affection": 20, "goals": ["正常目标"]},
+        )
+        path = Path(self.tmp.name) / "invalid_character_types.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        row = payload["tables"]["world_characters"][0]
+        dynamic = json.loads(row["dynamic_json"])
+        dynamic["affection"] = "very-high"
+        row["dynamic_json"] = json.dumps(dynamic, ensure_ascii=False)
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "dynamic.affection"):
+            manager.import_world(path, "错误角色字段")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
+    def test_world_import_remaps_rollback_snapshot_event_and_character_ids(self):
+        wid = self.db.active_world()["world_id"]
+        character_id = CharacterManager(self.db).create(
+            wid, "快照角色", {"name": "快照角色"}, {"current_location": "大厅"}
+        )
+        event_id = WorldStateManager(self.db).create_event(
+            wid, {"summary": "快照来源事件", "participants": [character_id]}
+        )
+        summary_id = "sum_snapshot_target"
+        restore_summary_id = "sum_snapshot_restore"
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE world_events SET compressed=1 WHERE world_id=? AND event_id=?",
+                (wid, event_id),
+            )
+            connection.execute(
+                "INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) "
+                "VALUES(?,?,?,?,1,?)",
+                (summary_id, wid, "{}", json.dumps([event_id]), "now"),
+            )
+            connection.execute(
+                "INSERT INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) "
+                "VALUES(?,?,?,?,1,?)",
+                (restore_summary_id, wid, "{}", json.dumps([event_id]), "now"),
+            )
+        snapshot_data = {
+            "restore_compressed_event_ids": [event_id],
+            "delete_summary_id": summary_id,
+            "restore_summaries": [{
+                "summary_id": restore_summary_id, "summary_json": "{}",
+                "source_event_ids": json.dumps([event_id]), "version": 1,
+                "created_at": "now",
+            }],
+            "world_state": {
+                "active_events": [event_id],
+                "scene_participant_ids": [character_id],
+            },
+        }
+        snapshot_id = MemoryManager(self.db).create_snapshot(
+            wid, "manual_compression_rollback", snapshot_data
+        )
+        path = Path(self.tmp.name) / "snapshot_world.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        imported = manager.import_world(path, "快照导入世界")
+        with self.db.connect() as connection:
+            imported_event = connection.execute(
+                "SELECT event_id FROM world_events WHERE world_id=? AND event_json LIKE '%快照来源事件%'",
+                (imported,),
+            ).fetchone()["event_id"]
+            imported_character = connection.execute(
+                "SELECT wc.character_id FROM world_characters wc JOIN characters ch ON ch.character_id=wc.character_id WHERE wc.world_id=? AND ch.canonical_name='快照角色'",
+                (imported,),
+            ).fetchone()["character_id"]
+            imported_snapshot = connection.execute(
+                "SELECT snapshot_id,snapshot_json FROM memory_snapshots WHERE world_id=? AND source='manual_compression_rollback'",
+                (imported,),
+            ).fetchone()
+        saved = json.loads(imported_snapshot["snapshot_json"])
+        self.assertEqual(saved["restore_compressed_event_ids"], [imported_event])
+        self.assertEqual(saved["world_state"]["active_events"], [imported_event])
+        self.assertEqual(saved["world_state"]["scene_participant_ids"], [imported_character])
+        self.assertNotEqual(imported_event, event_id)
+        self.assertNotEqual(imported_character, character_id)
+        MemoryManager(self.db).restore_snapshot(imported, imported_snapshot["snapshot_id"])
+        with self.db.connect() as connection:
+            compressed = connection.execute(
+                "SELECT compressed FROM world_events WHERE world_id=? AND event_id=?",
+                (imported, imported_event),
+            ).fetchone()["compressed"]
+        self.assertEqual(compressed, 0)
+        restored_state = WorldStateManager(self.db).get_state(imported)
+        self.assertEqual(restored_state["active_events"], [imported_event])
+        self.assertEqual(restored_state["scene_participant_ids"], [imported_character])
+
+    def test_world_import_rejects_nonfinite_relationship_and_cognition_values(self):
+        wid = self.db.active_world()["world_id"]
+        manager = CharacterManager(self.db)
+        a = manager.create(wid, "关系角色A", {"name": "关系角色A"})
+        b = manager.create(wid, "关系角色B", {"name": "关系角色B"})
+        manager.set_relationship(wid, a, b, "朋友", "正常关系", 20)
+        manager.update_character_cognition(wid, a, b, awareness="met", confidence=0.5)
+        path = Path(self.tmp.name) / "invalid_relationship.json"
+        backup = BackupManager(self.db)
+        backup.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["character_relationships"][0]["strength"] = float("inf")
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "strength"):
+            backup.import_world(path, "异常关系强度")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+        backup.export_world(wid, path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["character_cognition"][0]["confidence"] = float("inf")
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "confidence"):
+            backup.import_world(path, "异常认知置信度")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
+    def test_world_import_rejects_overflowing_nested_json_numbers(self):
+        wid = self.db.active_world()["world_id"]
+        path = Path(self.tmp.name) / "overflow_world_state.json"
+        manager = BackupManager(self.db)
+        WorldStateManager(self.db).save_state(wid, {"current_location": "大厅"})
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["world_states"][0]["state_json"] = (
+            '{"world_clock":{"day":1e999,"minute_of_day":480}}'
+        )
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "超出范围"):
+            manager.import_world(path, "异常世界时钟")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
+    def test_world_import_rejects_malformed_event_participant_ids(self):
+        wid = self.db.active_world()["world_id"]
+        WorldStateManager(self.db).create_event(
+            wid, {"summary": "参与者校验事件", "participants": []}
+        )
+        path = Path(self.tmp.name) / "invalid_event_participants.json"
+        manager = BackupManager(self.db)
+        manager.export_world(wid, path)
+        original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        event = json.loads(payload["tables"]["world_events"][0]["event_json"])
+        event["participants"] = [{"not": "an id"}]
+        payload["tables"]["world_events"][0]["event_json"] = json.dumps(event, ensure_ascii=False)
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "participants"):
+            manager.import_world(path, "异常参与者数据")
+        self.assertEqual(
+            {row["world_id"] for row in self.db.list_worlds()}, original_world_ids
+        )
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")

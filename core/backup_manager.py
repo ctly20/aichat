@@ -1,4 +1,4 @@
-import json, sqlite3, shutil, uuid, os
+import json, sqlite3, shutil, uuid, os, math
 from pathlib import Path
 from datetime import datetime
 from core.database import Database
@@ -112,10 +112,224 @@ class BackupManager:
         finally:
             temp.unlink(missing_ok=True)
         return str(dest)
+    @staticmethod
+    def _validate_import_json(tables, global_characters, global_plugins):
+        """Reject malformed JSON columns before an imported world can be committed."""
+        def finite_number(value):
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                return False
+            try:
+                return math.isfinite(float(value))
+            except (TypeError, ValueError, OverflowError):
+                return False
+        def reject_constant(value):
+            raise ValueError(f"非标准 JSON 数值：{value}")
+
+        def parse_finite_float(value):
+            parsed = float(value)
+            if not math.isfinite(parsed):
+                raise ValueError(f"超出范围的 JSON 数值：{value}")
+            return parsed
+
+        def finite_tree(value):
+            if isinstance(value, float):
+                return math.isfinite(value)
+            if isinstance(value, dict):
+                return all(finite_tree(key) and finite_tree(item) for key, item in value.items())
+            if isinstance(value, list):
+                return all(finite_tree(item) for item in value)
+            return True
+
+        def check(rows, fields, table_name, optional_fields=()):
+            for index, row in enumerate(rows):
+                if not isinstance(row, dict):
+                    raise ValueError(f"导入数据无效：{table_name} 第 {index + 1} 条记录不是对象")
+                for field, expected in fields.items():
+                    if field not in row and field in optional_fields:
+                        continue
+                    raw = row.get(field)
+                    try:
+                        value = json.loads(raw, parse_constant=reject_constant) if isinstance(raw, str) else raw
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(
+                            f"导入数据无效：{table_name}.{field} 不是有效 JSON"
+                        ) from exc
+                    if not finite_tree(value):
+                        raise ValueError(f"导入数据无效：{table_name}.{field} 包含超出范围的数字")
+                    if not isinstance(value, expected):
+                        expected_name = "对象" if expected is dict else "数组" if expected is list else "JSON 值"
+                        raise ValueError(
+                            f"导入数据无效：{table_name}.{field} 必须是 JSON{expected_name}"
+                        )
+
+        check(global_characters, {"core_json": dict}, "global_characters")
+        check(global_plugins, {"definition_json": dict}, "global_plugins")
+        specs = {
+            "world_characters": {"core_json": dict, "dynamic_json": dict},
+            "world_states": {"state_json": dict},
+            "world_events": {"event_json": dict},
+            "memory_summaries": {"summary_json": dict, "source_event_ids": list},
+            "memory_entries": {
+                "tags_json": list, "source_message_ids": list, "source_event_ids": list
+            },
+            "memory_snapshots": {"snapshot_json": dict},
+            "character_relationship_history": {
+                "old_value_json": object, "new_value_json": object,
+                "source_event_ids_json": list
+            },
+            "character_cognition": {
+                "facts_json": list, "beliefs_json": list,
+                "source_event_ids_json": list
+            },
+            "world_plugin_instances": {"state_json": dict},
+        }
+        optional_by_table = {
+            "character_relationship_history": {"source_event_ids_json"},
+            "character_cognition": {"source_event_ids_json"},
+            "memory_entries": {"source_message_ids", "source_event_ids"},
+        }
+        for table_name, fields in specs.items():
+            check(
+                tables.get(table_name, []), fields, table_name,
+                optional_fields=optional_by_table.get(table_name, ()),
+            )
+
+        def decoded_field(row, field, default):
+            raw = row.get(field, default)
+            if isinstance(raw, str):
+                try:
+                    return json.loads(raw, parse_constant=reject_constant, parse_float=parse_finite_float)
+                except (TypeError, ValueError):
+                    return default
+            return raw
+
+        for index, row in enumerate(tables.get("world_events", [])):
+            event = decoded_field(row, "event_json", {})
+            if not isinstance(event, dict):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条事件必须是对象")
+            participants = event.get("participants", [])
+            if not isinstance(participants, list) or any(not isinstance(value, str) for value in participants):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 participants 必须是字符串数组")
+            state_changes = event.get("state_changes", [])
+            if not isinstance(state_changes, list) or any(not isinstance(value, dict) for value in state_changes):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 state_changes 必须是对象数组")
+            hooks = event.get("unresolved_hooks", [])
+            if hooks is None:
+                event["unresolved_hooks"] = []
+                row["event_json"] = json.dumps(event, ensure_ascii=False)
+            elif not isinstance(hooks, list) or any(not isinstance(value, str) for value in hooks):
+                raise ValueError(f"导入数据无效：world_events 第 {index + 1} 条 unresolved_hooks 必须是字符串数组")
+
+        for index, row in enumerate(tables.get("world_states", [])):
+            state = decoded_field(row, "state_json", {})
+            for field in ("active_events", "scene_participant_ids", "unresolved_hooks"):
+                if field in state and (
+                    not isinstance(state[field], list)
+                    or any(not isinstance(value, str) for value in state[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_states 第 {index + 1} 条 {field} 必须是字符串数组")
+
+        for table_name, fields in (
+            ("memory_summaries", ("source_event_ids",)),
+            ("memory_entries", ("tags_json", "source_message_ids", "source_event_ids")),
+            ("character_cognition", ("source_event_ids_json",)),
+        ):
+            for index, row in enumerate(tables.get(table_name, [])):
+                for field in fields:
+                    if field not in row:
+                        continue
+                    values = decoded_field(row, field, [])
+                    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+                        raise ValueError(f"导入数据无效：{table_name} 第 {index + 1} 条 {field} 必须是字符串数组")
+
+        for index, row in enumerate(tables.get("character_cognition", [])):
+            for field in ("facts_json", "beliefs_json"):
+                values = decoded_field(row, field, [])
+                if not isinstance(values, list) or any(
+                    not isinstance(value, str)
+                    and not (isinstance(value, dict) and isinstance(value.get("content"), str))
+                    for value in values
+                ):
+                    raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 {field} 格式无效")
+
+        for index, row in enumerate(tables.get("world_plugin_instances", [])):
+            if not isinstance(row.get("active_profile", ""), str):
+                raise ValueError(f"导入数据无效：world_plugin_instances 第 {index + 1} 条 active_profile 必须是文本")
+
+        # Validate nested character fields that are consumed directly by Qt widgets
+        # and NPC/world simulation after import.
+        for index, row in enumerate(tables.get("character_relationships", [])):
+            strength = row.get("strength", 0)
+            if not finite_number(strength) or not -100 <= strength <= 100:
+                raise ValueError(f"导入数据无效：character_relationships 第 {index + 1} 条 strength 必须是 -100 到 100 的有限数值")
+            for field in ("relation_type", "description", "status", "source"):
+                if field in row and not isinstance(row[field], str):
+                    raise ValueError(f"导入数据无效：character_relationships 第 {index + 1} 条 {field} 必须是文本")
+        for index, row in enumerate(tables.get("character_cognition", [])):
+            awareness = row.get("awareness", "unknown")
+            if not isinstance(awareness, str) or awareness not in {"unknown", "heard_of", "met", "acquainted"}:
+                raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 awareness 无效")
+            confidence = row.get("confidence", 0.0)
+            if not finite_number(confidence):
+                raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 confidence 必须是有限数值")
+            if "impression" in row and not isinstance(row["impression"], str):
+                raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 impression 必须是文本")
+
+        for index, row in enumerate(tables.get("world_characters", [])):
+            core = json.loads(row["core_json"]) if isinstance(row.get("core_json"), str) else row.get("core_json", {})
+            dynamic = json.loads(row["dynamic_json"]) if isinstance(row.get("dynamic_json"), str) else row.get("dynamic_json", {})
+            for field in ("name", "identity", "relationships", "description", "group", "title", "other_settings"):
+                if field in core and not isinstance(core[field], str):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 core.{field} 必须是文本")
+            for field in ("talents", "personality", "motivations", "secrets", "behavior_rules", "aliases"):
+                if field in core and (
+                    not isinstance(core[field], list)
+                    or any(not isinstance(value, str) for value in core[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 core.{field} 必须是字符串数组")
+            affection = dynamic.get("affection")
+            if affection is not None and (
+                not isinstance(affection, (int, float)) or isinstance(affection, bool)
+            ):
+                raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.affection 必须是数字")
+            for field in (
+                "opinion_of_player", "relationship_progress", "current_location",
+                "current_state", "current_intention", "current_personality_stage",
+            ):
+                if field in dynamic and not isinstance(dynamic[field], str):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.{field} 必须是文本")
+            for field in ("injuries", "inventory", "goals", "knowledge"):
+                if field in dynamic and (
+                    not isinstance(dynamic[field], list)
+                    or any(not isinstance(value, str) for value in dynamic[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.{field} 必须是字符串数组")
+            if "schedule" in dynamic and not isinstance(dynamic["schedule"], (str, list)):
+                raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.schedule 格式无效")
+            for field in ("_manual_fields", "_npc_manual_fields"):
+                if field in dynamic and (
+                    not isinstance(dynamic[field], list)
+                    or any(not isinstance(value, str) for value in dynamic[field])
+                ):
+                    raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 {field} 必须是字符串数组")
+            if "autonomy_enabled" in dynamic and not isinstance(dynamic["autonomy_enabled"], bool):
+                raise ValueError(f"导入数据无效：world_characters 第 {index + 1} 条 dynamic.autonomy_enabled 必须是布尔值")
+
     def import_world(self,source_path,new_name=None):
         payload=json.loads(Path(source_path).read_text(encoding="utf-8"))
-        if payload.get("format")!="WorldSystemWorldExport": raise ValueError("不是有效的世界系统导出文件")
+        if not isinstance(payload, dict) or payload.get("format")!="WorldSystemWorldExport":
+            raise ValueError("不是有效的世界系统导出文件")
         tables=payload.get("tables",{})
+        if not isinstance(tables, dict):
+            raise ValueError("导入数据无效：tables 必须是对象")
+        for table_name, rows in tables.items():
+            if not isinstance(rows, list):
+                raise ValueError(f"导入数据无效：{table_name} 必须是数组")
+        global_characters = payload.get("global_characters", [])
+        global_plugins = payload.get("global_plugins", [])
+        if not isinstance(global_characters, list) or not isinstance(global_plugins, list):
+            raise ValueError("导入数据无效：全局人物卡或角色数据必须是数组")
+        self._validate_import_json(tables, global_characters, global_plugins)
         import_tag=uuid.uuid4().hex[:8]
         id_map={}
         with self.db.connect() as c:
@@ -269,16 +483,65 @@ class BackupManager:
                      row["active"],row["created_at"],row["updated_at"]))
             for row in tables.get("memory_snapshots",[]):
                 snapshot=json.loads(row["snapshot_json"])
-                if "restore_compressed_event_ids" in snapshot:
-                    snapshot["restore_compressed_event_ids"]=[event_map[x] for x in snapshot["restore_compressed_event_ids"] if x in event_map]
-                if snapshot.get("delete_summary_id") in summary_map:
-                    snapshot["delete_summary_id"]=summary_map[snapshot["delete_summary_id"]]
-                for old_summary in snapshot.get("restore_summaries",[]):
-                    old_summary["summary_id"]=summary_map.get(old_summary["summary_id"],"sum_import_"+import_tag+"_"+old_summary["summary_id"][-8:])
+                if not isinstance(snapshot, dict):
+                    raise ValueError("导入数据无效：记忆撤销快照必须是对象")
+                restore_event_ids = snapshot.get("restore_compressed_event_ids", [])
+                if not isinstance(restore_event_ids, list) or any(not isinstance(value, str) for value in restore_event_ids):
+                    raise ValueError("导入数据无效：撤销快照事件 ID 列表无效")
+                snapshot["restore_compressed_event_ids"] = [
+                    event_map[value] for value in restore_event_ids if value in event_map
+                ]
+                delete_summary_id = snapshot.get("delete_summary_id")
+                if delete_summary_id is not None and not isinstance(delete_summary_id, str):
+                    raise ValueError("导入数据无效：撤销快照摘要 ID 无效")
+                if delete_summary_id in summary_map:
+                    snapshot["delete_summary_id"] = summary_map[delete_summary_id]
+                restore_summaries = snapshot.get("restore_summaries", [])
+                if not isinstance(restore_summaries, list):
+                    raise ValueError("导入数据无效：撤销快照摘要列表无效")
+                for old_summary in restore_summaries:
+                    if not isinstance(old_summary, dict) or not {
+                        "summary_id", "summary_json", "source_event_ids", "version", "created_at"
+                    }.issubset(old_summary):
+                        raise ValueError("导入数据无效：撤销快照包含不完整摘要")
+                    old_summary_id = old_summary["summary_id"]
+                    if not isinstance(old_summary_id, str) or not isinstance(old_summary["summary_json"], str):
+                        raise ValueError("导入数据无效：撤销快照摘要字段类型无效")
+                    if not isinstance(old_summary["source_event_ids"], str):
+                        raise ValueError("导入数据无效：撤销快照来源事件字段无效")
+                    try:
+                        parsed_old_summary = json.loads(old_summary["summary_json"])
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError("导入数据无效：撤销快照摘要 JSON 无效") from exc
+                    if not isinstance(parsed_old_summary, dict):
+                        raise ValueError("导入数据无效：撤销快照摘要必须是对象")
+                    old_summary["summary_id"] = summary_map.get(
+                        old_summary_id,
+                        "sum_import_" + import_tag + "_" + old_summary_id[-8:],
+                    )
                     try:
                         old_ids=json.loads(old_summary["source_event_ids"] or "[]")
-                        old_summary["source_event_ids"]=json.dumps([event_map[x] for x in old_ids if x in event_map])
-                    except Exception: old_summary["source_event_ids"]="[]"
+                    except (TypeError, ValueError):
+                        old_ids=[]
+                    if not isinstance(old_ids, list):
+                        old_ids=[]
+                    old_summary["source_event_ids"]=json.dumps(
+                        [event_map[value] for value in old_ids if isinstance(value, str) and value in event_map]
+                    )
+                saved_world_state = snapshot.get("world_state")
+                if saved_world_state is not None:
+                    if not isinstance(saved_world_state, dict):
+                        raise ValueError("导入数据无效：撤销快照世界状态必须是对象")
+                    active = saved_world_state.get("active_events", [])
+                    saved_world_state["active_events"] = [
+                        event_map[value] for value in active
+                        if isinstance(active, list) and isinstance(value, str) and value in event_map
+                    ] if isinstance(active, list) else []
+                    participants = saved_world_state.get("scene_participant_ids", [])
+                    saved_world_state["scene_participant_ids"] = [
+                        id_map[value] for value in participants
+                        if isinstance(participants, list) and isinstance(value, str) and value in id_map
+                    ] if isinstance(participants, list) else []
                 c.execute("INSERT INTO memory_snapshots(snapshot_id,world_id,snapshot_json,source,created_at) VALUES(?,?,?,?,?)",
                           ("snap_import_"+import_tag+"_"+row["snapshot_id"][-8:],new_id,json.dumps(snapshot,ensure_ascii=False),row["source"],row["created_at"]))
             for row in payload.get("character_events",[]):
