@@ -10,7 +10,10 @@ class TimelineDialog(QDialog):
         split=QSplitter(); self.list=QListWidget(); self.detail=QTextEdit(); self.detail.setReadOnly(True); split.addWidget(self.list); split.addWidget(self.detail); split.setSizes([300,550]); layout.addWidget(split,1)
         self.events=WorldStateManager(db).list_events(world_id,limit=500)
         state=WorldStateManager(db).get_state(world_id)
-        self.state.setText(f"当前时间：{state.get('current_time','未知')}  |  当前地点：{state.get('current_location','未知')}  |  当前场景：{state.get('current_scene','未知')}\n未解伏笔：{len(state.get('unresolved_hooks',[]))} 项")
+        hooks = state.get("unresolved_hooks", [])
+        if not isinstance(hooks, list):
+            hooks = []
+        self.state.setText(f"当前时间：{state.get('current_time','未知')}  |  当前地点：{state.get('current_location','未知')}  |  当前场景：{state.get('current_scene','未知')}\n未解伏笔：{len(hooks)} 项")
         for event in self.events:
             item=QListWidgetItem(f"{event.get('time','未知')} · {event.get('summary','未命名事件')}")
             item.setData(Qt.UserRole,event); self.list.addItem(item)
