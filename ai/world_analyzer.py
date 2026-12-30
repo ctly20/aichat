@@ -224,7 +224,8 @@ class WorldAnalyzer:
         resolved=set(x for x in resolved_values if isinstance(x,(str,int,float)))
         state['unresolved_hooks']=[x for x in existing_hooks if x not in resolved]
         for hook in added:
-            if hook not in state['unresolved_hooks']: state['unresolved_hooks'].append(hook)
+            if isinstance(hook, str) and hook.strip() and hook not in state['unresolved_hooks']:
+                state['unresolved_hooks'].append(hook.strip()[:500])
         states.save_state(world_id,state)
         active_ids=set()
         persisted_event_ids=[]
@@ -260,7 +261,8 @@ class WorldAnalyzer:
             event_hooks=payload.get('unresolved_hooks',[]) or []
             if not isinstance(event_hooks,list): event_hooks=[]
             for hook in event_hooks:
-                if hook not in state['unresolved_hooks']: state['unresolved_hooks'].append(hook)
+                if isinstance(hook, str) and hook.strip() and hook not in state['unresolved_hooks']:
+                    state['unresolved_hooks'].append(hook.strip()[:500])
             if isinstance(payload.get('summary'),str) and payload.get('summary').strip():
                 persisted_event_ids.append(states.create_event(world_id,payload))
         # Persist a compact, authoritative list of people in the current scene.
