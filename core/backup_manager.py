@@ -172,6 +172,25 @@ class BackupManager:
 
         # Validate nested character fields that are consumed directly by Qt widgets
         # and NPC/world simulation after import.
+        for index, row in enumerate(tables.get("character_relationships", [])):
+            strength = row.get("strength", 0)
+            if (not isinstance(strength, (int, float)) or isinstance(strength, bool)
+                    or not math.isfinite(float(strength)) or not -100 <= strength <= 100):
+                raise ValueError(f"导入数据无效：character_relationships 第 {index + 1} 条 strength 必须是 -100 到 100 的有限数值")
+            for field in ("relation_type", "description", "status", "source"):
+                if field in row and not isinstance(row[field], str):
+                    raise ValueError(f"导入数据无效：character_relationships 第 {index + 1} 条 {field} 必须是文本")
+        for index, row in enumerate(tables.get("character_cognition", [])):
+            awareness = row.get("awareness", "unknown")
+            if not isinstance(awareness, str) or awareness not in {"unknown", "heard_of", "met", "acquainted"}:
+                raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 awareness 无效")
+            confidence = row.get("confidence", 0.0)
+            if (not isinstance(confidence, (int, float)) or isinstance(confidence, bool)
+                    or not math.isfinite(float(confidence))):
+                raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 confidence 必须是有限数值")
+            if "impression" in row and not isinstance(row["impression"], str):
+                raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 impression 必须是文本")
+
         for index, row in enumerate(tables.get("world_characters", [])):
             core = json.loads(row["core_json"]) if isinstance(row.get("core_json"), str) else row.get("core_json", {})
             dynamic = json.loads(row["dynamic_json"]) if isinstance(row.get("dynamic_json"), str) else row.get("dynamic_json", {})
