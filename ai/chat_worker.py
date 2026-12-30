@@ -82,10 +82,11 @@ class ChatWorker(QThread):
                 self.analysis_warning.emit("输出格式检查：" + ", ".join(output_flags))
             self.succeeded.emit(self.world_id, answer)
 
+            analyzer_result = {}
             try:
                 from ai.world_analyzer import WorldAnalyzer
                 dialogue = "user: " + self.user_text + "\nassistant: " + answer
-                WorldAnalyzer(self.db, client, self.model_config).analyze(
+                analyzer_result = WorldAnalyzer(self.db, client, self.model_config).analyze(
                     self.world_id, dialogue
                 )
             except Exception as exc:
@@ -95,6 +96,7 @@ class ChatWorker(QThread):
                 LongTermMemory(self.db).extract_from_turn(
                     client, self.model_config, self.world_id,
                     "主角：" + self.user_text + "\n系统：" + answer,
+                    source_event_ids=analyzer_result.get("_persisted_event_ids", []),
                 )
             except Exception as exc:
                 self.analysis_warning.emit("长期记忆提取未完成：" + str(exc)[:400])
