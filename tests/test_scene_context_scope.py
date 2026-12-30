@@ -6,6 +6,7 @@ from characters.character_manager import CharacterManager
 from core.context_builder import ContextBuilder, _resolve_scene_scope
 from core.database import Database
 from core.world_manager import WorldStateManager
+from ai.world_analyzer import WorldAnalyzer
 
 
 class SceneContextScopeTests(unittest.TestCase):
@@ -62,6 +63,30 @@ class SceneContextScopeTests(unittest.TestCase):
         self.assertNotIn("远处角色", sections["scene_presence"])
         self.assertNotIn("远处角色", sections["character_state"])
         self.assertEqual(packet["usage"]["selection"]["off_scene_references"], 1)
+
+
+    def test_analyzer_accumulates_participants_from_multiple_events_in_same_scene(self):
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                import json
+                return json.dumps({
+                    "characters": [],
+                    "world_state_patch": {"current_location": "大厅"},
+                    "events": [
+                        {"location": "大厅", "participants": ["当前在场角色"],
+                         "summary": "主角查看壁画", "result": "发现痕迹", "state_changes": []},
+                        {"location": "大厅", "participants": ["同场角色"],
+                         "summary": "管家走近", "result": "加入交谈", "state_changes": []}
+                    ],
+                    "character_updates": []
+                }, ensure_ascii=False)
+
+        WorldAnalyzer(self.db, FakeAPI(), {"model_id": "fake"}).analyze(
+            self.world_id, "user: 我查看壁画，管家走近。"
+        )
+        state = WorldStateManager(self.db).get_state(self.world_id)
+        self.assertEqual(set(state["scene_participant_ids"]), {self.a, self.b})
+        self.assertEqual(state["scene_location"], "大厅")
 
     def test_scene_change_drops_stale_participants_and_uses_new_location(self):
         location, participants = _resolve_scene_scope(
