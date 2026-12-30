@@ -79,7 +79,7 @@ class LongTermMemoryTests(unittest.TestCase):
         class FakeAPI:
             def chat(self, *args, **kwargs):
                 return json.dumps({"memories": [{
-                    "category": "event", "title": "异常标签",
+                    "category": {"invalid": "category"}, "title": "异常标签",
                     "content": "本轮发生了值得记住的事情。",
                     "importance": 5, "tags": "not-an-array", "pinned": "false",
                 }]}, ensure_ascii=False)
@@ -91,6 +91,7 @@ class LongTermMemoryTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
         item = self.memory.list(self.world_id)[0]
         self.assertEqual(item["tags"], [])
+        self.assertEqual(item["category"], "event")
         self.assertFalse(item["pinned"])
 
     def test_extracted_memories_keep_source_event_links(self):
