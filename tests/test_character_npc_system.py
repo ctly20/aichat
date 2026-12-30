@@ -77,6 +77,26 @@ class CharacterNPCSystemTests(unittest.TestCase):
         self.assertEqual(item["dynamic"]["goals"], ["手动目标"])
         self.assertEqual(item["dynamic"]["current_intention"], "守门")
 
+    def test_auto_npc_updates_respect_manual_core_and_dynamic_priority(self):
+        cid = self.manager.create(
+            self.world_id, "管家",
+            {"name": "管家", "source_priority": "manual", "motivations": ["保护家庭"]},
+            {"current_location": "地下室", "_manual_fields": ["current_location"]},
+        )
+        self.manager.update_npc_profile(
+            self.world_id, cid,
+            {
+                "motivations": ["AI 改写动机"],
+                "current_location": "花园",
+                "current_intention": "检查门锁",
+            },
+            source="auto",
+        )
+        item = next(x for x in self.manager.list_world(self.world_id) if x["character_id"] == cid)
+        self.assertEqual(item["core"]["motivations"], ["保护家庭"])
+        self.assertEqual(item["dynamic"]["current_location"], "地下室")
+        self.assertEqual(item["dynamic"]["current_intention"], "检查门锁")
+
     def test_manual_npc_update_recovers_from_malformed_lock_metadata(self):
         cid = self.manager.create(
             self.world_id, "女仆", {"name": "女仆"},
