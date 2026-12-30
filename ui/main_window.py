@@ -377,6 +377,7 @@ class MainWindow(QMainWindow):
             self.message_input.clear()
             self.message_input.setEnabled(False)
             self.send_btn.setEnabled(False)
+            self.model_selector.setEnabled(False)
             self.character_panel.setEnabled(False)
             self.new_world_btn.setEnabled(False); self.settings_btn.setEnabled(False); self.compress_btn.setEnabled(False)
             self.chat_hint.setText(f"正在请求模型：{selected['display_name']}……")
@@ -388,7 +389,7 @@ class MainWindow(QMainWindow):
             self.worker.start()
             self.update_usage_label()
         except Exception as exc:
-            self.message_input.setEnabled(True); self.send_btn.setEnabled(True); self.character_panel.setEnabled(True); self.new_world_btn.setEnabled(True); self.settings_btn.setEnabled(True); self.compress_btn.setEnabled(True)
+            self.message_input.setEnabled(True); self.send_btn.setEnabled(True); self.model_selector.setEnabled(True); self.character_panel.setEnabled(True); self.new_world_btn.setEnabled(True); self.settings_btn.setEnabled(True); self.compress_btn.setEnabled(True)
             QMessageBox.critical(self, "发送失败", str(exc))
 
     def on_ai_reply(self, world_id, answer):
@@ -410,11 +411,11 @@ class MainWindow(QMainWindow):
         if self.current_world and self.current_world["world_id"] == world_id:
             self.character_panel.refresh()
             self.update_usage_label()
-        self.message_input.setEnabled(True); self.send_btn.setEnabled(True); self.character_panel.setEnabled(True); self.new_world_btn.setEnabled(True); self.settings_btn.setEnabled(True); self.compress_btn.setEnabled(True)
+        self.message_input.setEnabled(True); self.send_btn.setEnabled(True); self.model_selector.setEnabled(True); self.character_panel.setEnabled(True); self.new_world_btn.setEnabled(True); self.settings_btn.setEnabled(True); self.compress_btn.setEnabled(True)
         self.message_input.setFocus()
 
     def on_ai_error(self, error):
-        self.message_input.setEnabled(True); self.send_btn.setEnabled(True); self.character_panel.setEnabled(True); self.new_world_btn.setEnabled(True); self.settings_btn.setEnabled(True); self.compress_btn.setEnabled(True)
+        self.message_input.setEnabled(True); self.send_btn.setEnabled(True); self.model_selector.setEnabled(True); self.character_panel.setEnabled(True); self.new_world_btn.setEnabled(True); self.settings_btn.setEnabled(True); self.compress_btn.setEnabled(True)
         self.chat_hint.setText("模型请求失败；主角消息已保存在当前世界。")
         QMessageBox.warning(self, "模型请求失败", error)
 
