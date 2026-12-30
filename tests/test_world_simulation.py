@@ -138,13 +138,14 @@ class WorldSimulationTests(unittest.TestCase):
         state = self.sim.states.get_state(self.world_id)
         state["world_clock"] = {
             "day": "not-a-day", "minute_of_day": None,
-            "minutes_per_turn": "invalid", "paused": False,
+            "minutes_per_turn": "invalid", "paused": "false",
         }
         self.sim.states.save_state(self.world_id, state)
         snapshot = self.sim.get_snapshot(self.world_id)
         self.assertEqual(snapshot["clock"]["day"], 1)
         self.assertEqual(snapshot["clock"]["minute_of_day"], 480)
         self.assertEqual(snapshot["clock"]["minutes_per_turn"], 10)
+        self.assertFalse(snapshot["clock"]["paused"])
 
     def test_resolve_event_rolls_back_if_world_state_is_corrupt(self):
         event_id = self.sim.schedule_event(
