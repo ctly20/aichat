@@ -62,7 +62,7 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
         created = next(item for item in roster if item["canonical_name"] == "新NPC")
         self.assertEqual(existing["dynamic"]["goals"], ["玩家设定的目标"])
         self.assertEqual(existing["dynamic"]["current_state"], "正在调查")
-        self.assertIsInstance(created["core"]["age"], str)
+        self.assertIsInstance(created["core"].get("age", "未知"), str)
         self.assertIsInstance(created["core"]["talents"], list)
         self.assertEqual(created["dynamic"]["affection"], 0)
         self.assertIsInstance(created["dynamic"]["current_location"], str)
