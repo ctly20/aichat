@@ -57,8 +57,8 @@ class WorldAnalyzer:
             ]
             if brief_beliefs:
                 known_cognition.append({
-                    "observer": observer["canonical_name"],
-                    "target": target["canonical_name"],
+                    "observer": observer["name"],
+                    "target": target["name"],
                     "awareness": row["awareness"],
                     "beliefs": brief_beliefs,
                 })
