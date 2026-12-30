@@ -605,8 +605,12 @@ class CharacterManager:
                         if item_source not in allowed_sources:
                             item_source = default_source
                         try:
-                            item_confidence = max(0.0, min(1.0, float(value.get("confidence", 0.5))))
-                        except (TypeError, ValueError):
+                            parsed_confidence = float(value.get("confidence", 0.5))
+                            item_confidence = (
+                                max(0.0, min(1.0, parsed_confidence))
+                                if math.isfinite(parsed_confidence) else 0.5
+                            )
+                        except (TypeError, ValueError, OverflowError):
                             item_confidence = 0.5
                         status = value.get("status", "current")
                         if status not in ("current", "corrected", "unverified"):
@@ -620,7 +624,13 @@ class CharacterManager:
                         "content": content, "source": item_source,
                         "confidence": item_confidence, "status": status,
                     }
-                    if existing is None or status == "corrected" or item_confidence >= float(existing.get("confidence", 0.0)):
+                    try:
+                        existing_confidence = float(existing.get("confidence", 0.0)) if existing else 0.0
+                        if not math.isfinite(existing_confidence):
+                            existing_confidence = 0.0
+                    except (TypeError, ValueError, OverflowError):
+                        existing_confidence = 0.0
+                    if existing is None or status == "corrected" or item_confidence >= existing_confidence:
                         merged[content] = candidate
                 return list(merged.values())[-max_items:]
 
@@ -634,8 +644,12 @@ class CharacterManager:
             belief_rows = normalize_claims(belief_values, "inference")
             next_impression = previous.get("impression", "") if impression is None else str(impression).strip()[:500]
             try:
-                next_confidence = max(0.0, min(1.0, float(confidence)))
-            except (TypeError, ValueError):
+                parsed_confidence = float(confidence)
+                next_confidence = (
+                    max(0.0, min(1.0, parsed_confidence))
+                    if math.isfinite(parsed_confidence) else 0.0
+                )
+            except (TypeError, ValueError, OverflowError):
                 next_confidence = 0.0
             event_ids = self._decode_json_list(previous.get("source_event_ids_json"))
             for event_id in (source_event_ids or []):
