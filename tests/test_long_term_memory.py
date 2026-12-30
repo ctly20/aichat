@@ -24,6 +24,21 @@ class LongTermMemoryTests(unittest.TestCase):
         self.assertEqual(item["importance"], 9)
         self.assertTrue(item["pinned"])
 
+    def test_deduplication_merges_new_tags_and_source_provenance(self):
+        first = self.memory.add(
+            self.world_id, "同一事件", "主角发现旧钥匙。",
+            tags=["地下室"], source_message_ids=["message-1"], source_event_ids=["event-1"],
+        )
+        second = self.memory.add(
+            self.world_id, "同一事件", "主角发现旧钥匙。",
+            tags=["钥匙"], source_message_ids=["message-2"], source_event_ids=["event-2"],
+        )
+        self.assertEqual(first, second)
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["tags"], ["地下室", "钥匙"])
+        self.assertEqual(item["source_message_ids"], ["message-1", "message-2"])
+        self.assertEqual(item["source_event_ids"], ["event-1", "event-2"])
+
     def test_world_isolation(self):
         self.memory.add(self.world_id, "秘密", "阁楼藏着一封信。", "secret", 8)
         self.assertEqual(self.memory.list(self.other_world), [])
