@@ -318,12 +318,17 @@ class LongTermMemory:
                 continue
             try:
                 importance = int(item.get("importance", 5))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 importance = 5
+            raw_tags = item.get("tags", [])
+            tags = [value for value in raw_tags if isinstance(value, str)] if isinstance(raw_tags, list) else []
+            pinned = item.get("pinned", False)
+            if not isinstance(pinned, bool):
+                pinned = False
             saved.append(
                 self.add(
                     world_id, title, body, item.get("category", "event"),
-                    importance, item.get("pinned", False), item.get("tags", []),
+                    importance, pinned, tags,
                     source_event_ids=source_event_ids or [],
                 )
             )
