@@ -55,7 +55,8 @@ class WorldAnalyzer:
             "current_intention": "未知", "schedule": "未知",
         } if include_defaults else {})
         affection = raw.get("affection")
-        if isinstance(affection, (int, float)) and not isinstance(affection, bool):
+        if (isinstance(affection, (int, float)) and not isinstance(affection, bool)
+                and (not isinstance(affection, float) or math.isfinite(affection))):
             dynamic["affection"] = max(-100, min(100, int(affection)))
         for field in (
             "opinion_of_player", "relationship_progress", "current_location",
