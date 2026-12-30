@@ -74,20 +74,26 @@ class CharacterEditor(QDialog):
         core = character["core"]
         dyn = character["dynamic"]
 
-        self.name = QLineEdit(core.get("name", character["canonical_name"]))
+        self.name = QLineEdit(str(core.get("name") or character["canonical_name"]))
         self.description = self._text_edit(
             str(core.get("description", "")),
             "填写人物简介：外貌、背景、经历、核心动机等；此内容会作为手动核心设定保存。",
             min_height=88,
         )
-        self.group = QLineEdit(core.get("group", "未分组"))
+        self.group = QLineEdit(str(core.get("group") or "未分组"))
         self.age = QLineEdit(str(core.get("age", "未知")))
 
         self.affection = QDoubleSpinBox()
         self.affection.setRange(-100, 100)
         self.affection.setDecimals(0)
         self.affection.setSingleStep(1)
-        self.affection.setValue(float(dyn.get("affection", 0) or 0))
+        try:
+            affection_value = float(dyn.get("affection", 0) or 0)
+            if not math.isfinite(affection_value):
+                affection_value = 0
+        except (TypeError, ValueError, OverflowError):
+            affection_value = 0
+        self.affection.setValue(max(-100, min(100, affection_value)))
         self.affection.setToolTip("当前世界中该角色对主角的好感度，范围为 -100 至 100。")
 
         self.opinion = self._text_edit(str(dyn.get("opinion_of_player", "未知")), min_height=68)
