@@ -16,6 +16,7 @@ from core.context_builder import ContextBuilder
 from core.world_manager import WorldStateManager
 from ui.timeline_dialog import TimelineDialog
 from pathlib import Path
+from urllib.parse import urlparse
 from ai.local_runtime import LocalRuntimeManager
 from ai.local_model_manager import model_directory, scan_gguf_models
 from ui.local_runtime_worker import LocalRuntimeWorker
@@ -129,9 +130,18 @@ class MainWindow(QMainWindow):
         self.send_btn.setEnabled(False)
         self.model_selector.setEnabled(False)
         self.settings_btn.setEnabled(False)
+        runtime_port = 9931
+        if runtime_mode == "external":
+            parsed_base = urlparse(str(config.get("base_url", "")))
+            if parsed_base.port:
+                runtime_port = parsed_base.port
+            elif parsed_base.scheme == "https":
+                runtime_port = 443
+            elif parsed_base.scheme == "http":
+                runtime_port = 80
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
-            config.get("context_window", 8192), 9931, runtime_mode, executable_path
+            config.get("context_window", 8192), runtime_port, runtime_mode, executable_path
         )
         self.local_runtime_worker.ready.connect(lambda url, mode: self._on_local_runtime_ready(model_id, url, mode))
         self.local_runtime_worker.failed.connect(self._on_local_runtime_failed)
