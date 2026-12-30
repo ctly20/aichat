@@ -45,7 +45,8 @@ class WorldSimulation:
             clock["minutes_per_turn"] = max(1, min(1440, int(clock["minutes_per_turn"])))
         except (TypeError, ValueError, OverflowError):
             clock["minutes_per_turn"] = 10
-        clock["paused"] = bool(clock["paused"])
+        if not isinstance(clock["paused"], bool):
+            clock["paused"] = False
         return clock
 
     @staticmethod
