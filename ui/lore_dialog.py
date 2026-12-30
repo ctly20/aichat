@@ -27,7 +27,7 @@ class LoreDialog(QDialog):
         self.title=QLineEdit(); self.rule=QComboBox(); self.rule.addItem("硬规则（不可自动修改）","hard"); self.rule.addItem("软背景（允许合理扩展）","soft")
         self.content=QTextEdit(); form.addRow("条目标题（必填）",self.title); form.addRow("规则类型",self.rule); form.addRow("文本内容",self.content)
         rl.addLayout(form)
-        row=QHBoxLayout(); new=QPushButton("新建条目"); new.clicked.connect(self.new_item); imp=QPushButton("导入 TXT / MD"); imp.clicked.connect(self.import_file); assist=QPushButton("AI 辅助创作"); assist.clicked.connect(self.ai_assist); add=QPushButton("保存 / 更新条目"); add.clicked.connect(self.add_item)
+        row=QHBoxLayout(); new=QPushButton("新建条目"); new.clicked.connect(self.new_item); imp=QPushButton("导入 TXT / MD"); imp.clicked.connect(self.import_file); assist=QPushButton("AI 辅助创作"); self.assist_button=assist; assist.clicked.connect(self.ai_assist); add=QPushButton("保存 / 更新条目"); add.clicked.connect(self.add_item)
         row.addWidget(new); row.addWidget(imp); row.addWidget(assist); row.addWidget(add); rl.addLayout(row)
         actions=QHBoxLayout(); learn=QPushButton("学习选中条目"); learn.clicked.connect(self.learn_selected); allb=QPushButton("全部学习"); allb.clicked.connect(self.learn_all)
         delete=QPushButton("删除选中条目"); delete.clicked.connect(self.delete_selected); actions.addWidget(learn); actions.addWidget(allb); actions.addWidget(delete); rl.addLayout(actions)
@@ -56,7 +56,6 @@ class LoreDialog(QDialog):
         model=next((m for m in models if m["model_config_id"]==selected_id),None) or next((m for m in models if m["is_default"]),models[0] if models else None)
         if not model: QMessageBox.information(self,"尚未配置模型","请先在模型管理中配置 API。"); return
         key=SecretStore().get_secret(model["model_config_id"]) or ""
-        self.assist_button=None
         worker = getattr(self, "worker", None)
         if worker is not None and worker.isRunning():
             return
@@ -65,8 +64,9 @@ class LoreDialog(QDialog):
         except Exception as exc:
             QMessageBox.warning(self, "模型配置无效", str(exc))
             return
-        self.assist_button.setEnabled(False)
-        self.assist_button.setText("正在创作…")
+        if self.assist_button is not None:
+            self.assist_button.setEnabled(False)
+            self.assist_button.setText("正在创作…")
         try:
             worker = LoreDraftWorker(client, model, topic, self.rule.currentData())
             worker.done.connect(self.on_assist_done)
@@ -81,8 +81,10 @@ class LoreDialog(QDialog):
 
     def _finish_assist(self):
         self.worker = None
-        self.assist_button.setEnabled(True)
-        self.assist_button.setText("AI 辅助创作")
+        button = getattr(self, "assist_button", None)
+        if button is not None:
+            button.setEnabled(True)
+            button.setText("AI 辅助创作")
 
     def on_assist_done(self, result):
         self.content.setPlainText(result)
