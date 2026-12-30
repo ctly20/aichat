@@ -1,4 +1,4 @@
-import json, uuid
+import json, uuid, math
 from core.database import now_iso
 
 class CharacterManager:
@@ -132,6 +132,7 @@ class CharacterManager:
                 "affection" not in locked
                 and isinstance(delta, (int, float))
                 and not isinstance(delta, bool)
+                and (not isinstance(delta, float) or math.isfinite(delta))
             ):
                 try:
                     current = int(dynamic.get("affection", 0) or 0)
