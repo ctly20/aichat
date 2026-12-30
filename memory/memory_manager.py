@@ -53,13 +53,42 @@ class MemoryManager:
         with self.db.connect() as c:
             row=c.execute("SELECT snapshot_json FROM memory_snapshots WHERE world_id=? AND snapshot_id=?",(world_id,snapshot_id)).fetchone()
             if not row: raise ValueError("当前世界找不到该快照")
-            data=json.loads(row["snapshot_json"])
-            if "restore_compressed_event_ids" in data:
-                for event_id in data["restore_compressed_event_ids"]:
-                    c.execute("UPDATE world_events SET compressed=0 WHERE world_id=? AND event_id=?",(world_id,event_id))
-            if "delete_summary_id" in data:
-                c.execute("DELETE FROM memory_summaries WHERE world_id=? AND summary_id=?",(world_id,data["delete_summary_id"]))
-            for summary in data.get("restore_summaries",[]):
+            try:
+                data=json.loads(row["snapshot_json"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("撤销快照 JSON 已损坏") from exc
+            if not isinstance(data, dict):
+                raise ValueError("撤销快照格式无效")
+            event_ids = data.get("restore_compressed_event_ids", [])
+            if not isinstance(event_ids, list) or any(not isinstance(value, str) for value in event_ids):
+                raise ValueError("撤销快照中的事件 ID 列表无效")
+            delete_summary_id = data.get("delete_summary_id")
+            if delete_summary_id is not None and not isinstance(delete_summary_id, str):
+                raise ValueError("撤销快照中的摘要 ID 无效")
+            restore_summaries = data.get("restore_summaries", [])
+            if not isinstance(restore_summaries, list):
+                raise ValueError("撤销快照中的摘要列表无效")
+            required_summary_fields = {"summary_id", "summary_json", "source_event_ids", "version", "created_at"}
+            for summary in restore_summaries:
+                if not isinstance(summary, dict) or not required_summary_fields.issubset(summary):
+                    raise ValueError("撤销快照包含不完整的摘要记录")
+                if not isinstance(summary["summary_id"], str) or not isinstance(summary["source_event_ids"], str):
+                    raise ValueError("撤销快照中的摘要索引无效")
+                try:
+                    parsed_summary = json.loads(summary["summary_json"])
+                    parsed_ids = json.loads(summary["source_event_ids"])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("撤销快照中的摘要 JSON 已损坏") from exc
+                if not isinstance(parsed_summary, dict) or not isinstance(parsed_ids, list):
+                    raise ValueError("撤销快照中的摘要结构无效")
+            if "world_state" in data and not isinstance(data["world_state"], dict):
+                raise ValueError("撤销快照中的世界状态必须是对象")
+
+            for event_id in event_ids:
+                c.execute("UPDATE world_events SET compressed=0 WHERE world_id=? AND event_id=?",(world_id,event_id))
+            if delete_summary_id:
+                c.execute("DELETE FROM memory_summaries WHERE world_id=? AND summary_id=?",(world_id,delete_summary_id))
+            for summary in restore_summaries:
                 c.execute("INSERT OR REPLACE INTO memory_summaries(summary_id,world_id,summary_json,source_event_ids,version,created_at) VALUES(?,?,?,?,?,?)",
                           (summary["summary_id"],world_id,summary["summary_json"],summary["source_event_ids"],summary["version"],summary["created_at"]))
             if "world_state" in data:
