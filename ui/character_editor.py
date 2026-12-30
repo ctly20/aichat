@@ -166,6 +166,9 @@ class CharacterEditor(QDialog):
                 continue
         self.timeline.setPlainText("\n".join(timeline) or "暂无关联事件")
 
+        self.relationship_history = self._text_edit("", read_only=True, min_height=132)
+        self._load_relationship_history()
+
         self.allow_auto = QCheckBox("解除动态字段手动锁定，允许 AI 后续自动更新")
 
         rows = [
@@ -195,6 +198,7 @@ class CharacterEditor(QDialog):
             ("当前意图", self.intention),
             ("日程/活动规律", self.schedule),
             ("事件经历时间线（关联世界事件）", self.timeline),
+            ("好感度与人物关系变化历史", self.relationship_history),
         ]
         for label, widget in rows:
             form.addRow(label, widget)
@@ -240,6 +244,74 @@ class CharacterEditor(QDialog):
             shortcut.activated.connect(self.save)
             self._save_shortcuts.append(shortcut)
 
+    def _load_relationship_history(self):
+        """Show an auditable, world-scoped timeline of affection and relationship changes."""
+        history = CharacterManager(self.db).list_relationship_history(
+            self.world_id, self.character["character_id"], limit=200
+        )
+        if not history:
+            self.relationship_history.setPlainText("暂无好感度或人物关系变化记录")
+            return
+
+        event_ids = list(dict.fromkeys(
+            event_id
+            for item in history
+            for event_id in item.get("source_event_ids", [])
+            if isinstance(event_id, str) and event_id
+        ))
+        events = {}
+        if event_ids:
+            placeholders = ",".join("?" for _ in event_ids)
+            with self.db.connect() as connection:
+                rows = connection.execute(
+                    "SELECT event_id,event_json FROM world_events "
+                    "WHERE world_id=? AND event_id IN (" + placeholders + ")",
+                    [self.world_id, *event_ids],
+                ).fetchall()
+            for row in rows:
+                try:
+                    events[row["event_id"]] = json.loads(row["event_json"])
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+
+        field_names = {
+            "affection": "好感度",
+            "relationship_progress": "关系进度",
+            "relationship_relation_type": "关系类型",
+            "relationship_description": "关系描述",
+            "relationship_strength": "关系倾向",
+            "relationship_status": "关系状态",
+            "relationship_deleted": "关系删除",
+        }
+
+        def display(value):
+            if value is None:
+                return "无"
+            if isinstance(value, (dict, list)):
+                return json.dumps(value, ensure_ascii=False)
+            return str(value)
+
+        lines = []
+        for item in history:
+            field = field_names.get(item.get("field_name"), item.get("field_name", "字段"))
+            source = "AI 自动更新" if item.get("source") == "auto" else "玩家手动修改"
+            lines.append(
+                f"{item.get('created_at', '时间未知')} · {field} · {source}\n"
+                f"  {display(item.get('old_value'))}  →  {display(item.get('new_value'))}"
+            )
+            linked = []
+            for event_id in item.get("source_event_ids", []):
+                event = events.get(event_id)
+                if event:
+                    summary = str(event.get("summary") or event.get("description") or "剧情事件")
+                    event_time = str(event.get("time") or "时间未知")
+                    linked.append(f"{event_time}：{summary}")
+                else:
+                    linked.append(f"事件记录：{event_id}")
+            if linked:
+                lines.append("  关联剧情：" + "；".join(linked))
+            lines.append("")
+        self.relationship_history.setPlainText("\n".join(lines).strip())
     @staticmethod
     def _list_value(value):
         if isinstance(value, list):
