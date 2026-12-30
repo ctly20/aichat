@@ -227,7 +227,8 @@ class LongTermMemory:
                 f"{item['title']}：{item['content']}"
             )
             ranked.append((score, item["updated_at"], line))
-        ranked.sort(key=lambda row: (-row[0], row[1]), reverse=False)
+        # Stable sorting preserves list()'s newest-first order for equal scores.
+        ranked.sort(key=lambda row: row[0], reverse=True)
         selected = []
         used = 0
         for _, _, line in ranked:
