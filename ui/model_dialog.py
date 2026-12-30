@@ -38,6 +38,14 @@ PRESETS = {
     "llama-box": ("http://127.0.0.1:8080/v1", "local_llama_box"),
 }
 
+
+def validate_model_base_url(value):
+    base_url = str(value or "").strip()
+    if not base_url:
+        raise ValueError("Base URL 不能为空")
+    OpenAICompatibleClient(base_url, "")
+    return base_url.rstrip("/")
+
 class TestWorker(QThread):
     finished_text = Signal(str)
     failed = Signal(str)
@@ -260,9 +268,10 @@ class ModelDialog(QDialog):
     def _values(self):
         if not self.name.text().strip() or not self.base.text().strip() or not self.model.text().strip():
             raise ValueError("显示名称、Base URL 和模型 ID 均为必填项")
+        base_url = validate_model_base_url(self.base.text())
         if self.maxout.value()>=self.context.value(): raise ValueError("最大输出长度必须小于上下文窗口")
         return {"model_config_id":self.current_id,"display_name":self.name.text().strip(),
-            "provider":self.provider.currentData(),"base_url":self.base.text().strip(),"model_id":self.model.text().strip(),
+            "provider":self.provider.currentData(),"base_url":base_url,"model_id":self.model.text().strip(),
             "enabled":self.enabled.isChecked(),"is_default":self.default.isChecked(),
             "temperature":self.temp.value(),"max_output_tokens":self.maxout.value(),
             "context_window":self.context.value(),"system_prompt":self.prompt.toPlainText()}
