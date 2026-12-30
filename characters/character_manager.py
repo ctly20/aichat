@@ -652,10 +652,28 @@ class CharacterManager:
                           (world_id,character_id)).fetchone()
             if not row: raise ValueError("当前世界不存在该角色")
             core=json.loads(row["core_json"]); dynamic=json.loads(row["dynamic_json"])
+            dynamic_locks = set()
+            for lock_field in ("_manual_fields", "_npc_manual_fields"):
+                values = dynamic.get(lock_field, [])
+                if isinstance(values, (list, tuple, set)):
+                    dynamic_locks.update(value for value in values if isinstance(value, str))
+            core_fields = {"motivations","secrets","behavior_rules","faction"}
+            core_priority = core.get("source_priority", "auto")
             for key,value in fields.items():
                 if key not in allowed: continue
-                target=core if key in {"motivations","secrets","behavior_rules","faction"} else dynamic
-                target[key]=value
+                if key in core_fields:
+                    if source == "auto" and core_priority in ("manual", "plugin"):
+                        continue
+                    if source == "plugin" and core_priority == "manual":
+                        continue
+                    core[key]=value
+                    if source in ("manual", "plugin"):
+                        core_priority = source
+                        core["source_priority"] = source
+                else:
+                    if source != "manual" and key in dynamic_locks:
+                        continue
+                    dynamic[key]=value
             if source=="manual":
                 existing_locks = dynamic.get("_npc_manual_fields", [])
                 if not isinstance(existing_locks, (list, tuple, set)):
@@ -663,7 +681,7 @@ class CharacterManager:
                 locks = {value for value in existing_locks if isinstance(value, str)}
                 locks.update(
                     key for key in fields
-                    if key in allowed and key not in {"motivations","secrets","behavior_rules","faction"}
+                    if key in allowed and key not in core_fields
                 )
                 dynamic["_npc_manual_fields"] = sorted(locks)
             c.execute("UPDATE world_characters SET core_json=?,dynamic_json=? WHERE world_id=? AND character_id=?",
