@@ -108,9 +108,17 @@ class CharacterEditor(QDialog):
         stages = []
         for row in plugin_rows:
             try:
-                stages.extend(json.loads(row["definition_json"]).get("personality_profiles", []))
+                definition = json.loads(row["definition_json"])
             except (TypeError, ValueError, json.JSONDecodeError):
                 continue
+            if not isinstance(definition, dict):
+                continue
+            profiles = definition.get("personality_profiles", [])
+            if isinstance(profiles, list):
+                stages.extend(
+                    value.strip()[:100] for value in profiles
+                    if isinstance(value, str) and value.strip()
+                )
         self.stage.addItems(list(dict.fromkeys(stages or [
             "默认", "高好感", "中好感", "低好感", "傲娇", "病娇"
         ])))
