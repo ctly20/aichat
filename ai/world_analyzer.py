@@ -1,4 +1,5 @@
 import json
+import math
 from ai.json_utils import parse_json_object
 from characters.character_manager import CharacterManager
 from core.world_manager import WorldStateManager
@@ -160,12 +161,12 @@ class WorldAnalyzer:
             name = raw_name.strip()
             raw_confidence = item.get("confidence", 0)
             try:
+                parsed_confidence = float(raw_confidence)
                 confidence = (
-                    max(0.0, min(1.0, float(raw_confidence)))
-                    if not isinstance(raw_confidence, bool) else 0.0
+                    max(0.0, min(1.0, parsed_confidence))
+                    if not isinstance(raw_confidence, bool) and math.isfinite(parsed_confidence)
+                    else 0.0
                 )
-                if confidence != confidence:
-                    confidence = 0.0
             except (TypeError, ValueError, OverflowError):
                 confidence = 0.0
             if not name or confidence<0.7: continue
