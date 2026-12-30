@@ -1,7 +1,7 @@
 """Interactive, world-scoped visualization of directed NPC relations and awareness."""
 from math import atan2, cos, pi, sin
 
-from PySide6.QtCore import QPointF, QLineF, Qt
+from PySide6.QtCore import QPointF, QLineF, QTimer, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QDialog,
@@ -59,13 +59,35 @@ class RelationshipGraphDialog(QDialog):
         self.view.setBackgroundBrush(QBrush(QColor("#171b23")))
         root.addWidget(self.view, 1)
 
-        legend = QLabel(
+        self.legend = QLabel(
             "实线箭头：已记录的人物关系（方向可能不对称）　"
             "虚线箭头：箭头起点单方面知道终点　滚轮缩放，拖动空白区域平移"
         )
-        legend.setWordWrap(True)
-        root.addWidget(legend)
+        self.legend.setWordWrap(True)
+        root.addWidget(self.legend)
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setInterval(3000)
+        self._refresh_timer.timeout.connect(self._safe_refresh)
         self.refresh()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.refresh()
+        self._refresh_timer.start()
+
+    def hideEvent(self, event):
+        self._refresh_timer.stop()
+        super().hideEvent(event)
+
+    def _safe_refresh(self):
+        try:
+            self.refresh()
+        except Exception as exc:
+            # A concurrent world-state write should not close the graph window.
+            self.legend.setText(
+                "关系网同步暂时遇到问题，将自动重试。\n"
+                + str(exc)[:180]
+            )
 
     def _add_arrow(self, start, end, label, color, dashed=False, width=2.0, offset=0.0):
         dx = end.x() - start.x()
