@@ -93,6 +93,58 @@ def _resolve_scene_scope(roster, state, event_rows):
     return location, scene_ids
 
 
+def _mentioned_character_references(roster, query, scene_ids, limit=6):
+    """Expose tiny identity hints only for off-scene characters explicitly mentioned this turn."""
+    text = str(query or "").casefold()
+    if not text:
+        return []
+    matches = []
+    for item in roster:
+        if item["character_id"] in scene_ids:
+            continue
+        core = item.get("core", {})
+        candidates = [item.get("canonical_name", "")]
+        aliases = core.get("aliases", [])
+        if isinstance(aliases, str):
+            candidates.append(aliases)
+        elif isinstance(aliases, (list, tuple)):
+            candidates.extend(aliases)
+        identity = core.get("identity", "")
+        if isinstance(identity, str):
+            candidates.append(identity)
+        title = core.get("title", "")
+        if isinstance(title, str):
+            candidates.append(title)
+        found = []
+        for candidate in candidates:
+            value = str(candidate or "").strip()
+            if len(value) < 2:
+                continue
+            position = text.find(value.casefold())
+            if position >= 0:
+                found.append(position)
+        if not found:
+            continue
+        description = str(core.get("description", "") or "").strip()
+        personality = core.get("personality", [])
+        if isinstance(personality, str):
+            personality = [personality]
+        elif not isinstance(personality, (list, tuple)):
+            personality = []
+        matches.append((
+            min(found),
+            {
+                "name": item.get("canonical_name", ""),
+                "identity": str(identity or "未知")[:60],
+                "description": description[:100],
+                "personality_hint": [str(value)[:40] for value in personality[:1]],
+                "presence": "仅供身份识别；默认不在当前场景",
+            },
+        ))
+    matches.sort(key=lambda value: value[0])
+    return [item for _, item in matches[:max(0, int(limit))]]
+
+
 def _compact_character(item):
     core = item.get("core", {})
     dynamic = item.get("dynamic", {})
@@ -205,6 +257,9 @@ class ContextBuilder:
 
         roster = CharacterManager(self.db).list_world(world_id)
         scene_location, scene_ids = _resolve_scene_scope(roster, state, event_rows)
+        off_scene_references = _mentioned_character_references(
+            roster, memory_query, scene_ids, limit=6
+        )
         scene_roster = [item for item in roster if item["character_id"] in scene_ids]
         ranked_characters = sorted(
             scene_roster,
@@ -302,8 +357,9 @@ class ContextBuilder:
                 "scene": state.get("current_scene", "未知"),
                 "participants": [item.get("canonical_name", "") for item in selected],
                 "participant_ids": [item.get("character_id") for item in selected],
-                "rule": "只有名单内人物能在当前场景发言、行动或呈现即时心理；名单外人物不得突然到场。",
+                "rule": "只有名单内人物能在当前场景发言、行动或呈现即时心理；玩家本轮明确指定在场的人物可临时加入。",
             }, ensure_ascii=False),
+            "off_scene_character_references": json.dumps(off_scene_references, ensure_ascii=False),
             "character_state": json.dumps(characters, ensure_ascii=False),
             "npc_agency": json.dumps(npc_context, ensure_ascii=False),
             "world_simulation": json.dumps(simulation_context, ensure_ascii=False),
@@ -322,6 +378,7 @@ class ContextBuilder:
             "characters_total": len(roster),
             "off_scene_characters_excluded": max(0, len(roster) - len(scene_roster)),
             "scene_participants": len(scene_roster),
+            "off_scene_references": len(off_scene_references),
             "soft_lore_included": len(soft_lore),
             "summaries_included": len(summaries),
             "events_included": len(recent_events),
