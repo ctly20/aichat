@@ -6,16 +6,16 @@ class CharacterManager:
 
     @staticmethod
     def _write_history(conn, world_id, field_name, old_value, new_value,
-                       source="auto", character_id=None, relationship_id=None, source_event_ids=None):
+                       source="auto", character_id=None, relationship_id=None, related_character_id=None, source_event_ids=None):
         if old_value == new_value:
             return False
         conn.execute(
             """INSERT INTO character_relationship_history
-            (history_id,world_id,character_id,relationship_id,field_name,
+            (history_id,world_id,character_id,relationship_id,related_character_id,field_name,
              old_value_json,new_value_json,source,created_at,source_event_ids_json)
-            VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             ("relhist_" + uuid.uuid4().hex[:12], world_id, character_id,
-             relationship_id, field_name, json.dumps(old_value, ensure_ascii=False),
+             relationship_id, related_character_id, field_name, json.dumps(old_value, ensure_ascii=False),
              json.dumps(new_value, ensure_ascii=False), str(source or "auto"), now_iso(),
              json.dumps(list(source_event_ids or []), ensure_ascii=False)),
         )
@@ -241,6 +241,9 @@ class CharacterManager:
                         ON CONFLICT(world_id,from_character_id,to_character_id,relation_type)
                         DO UPDATE SET description=excluded.description,strength=excluded.strength,status=excluded.status,updated_at=excluded.updated_at""",
                         ("rel_"+uuid.uuid4().hex[:12],world_id,left,right,rel["relation_type"],rel["description"],rel["strength"],rel["status"],rel["source"],now_iso()))
+            # Preserve historical attribution when a duplicate character is merged.
+            c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))
+            c.execute("UPDATE character_relationship_history SET related_character_id=? WHERE world_id=? AND related_character_id=?",(keep_id,world_id,remove_id))
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
@@ -279,7 +282,7 @@ class CharacterManager:
                         c, world_id, "relationship_" + field_name,
                         previous[field_name], new_value, source=source,
                         character_id=from_character_id, relationship_id=row["relationship_id"],
-                        source_event_ids=source_event_ids,
+                        related_character_id=to_character_id, source_event_ids=source_event_ids,
                     )
                 return row["relationship_id"]
             rid="rel_"+uuid.uuid4().hex[:12]
@@ -294,7 +297,7 @@ class CharacterManager:
                 self._write_history(
                     c, world_id, "relationship_" + field_name, None, value,
                     source=source, character_id=from_character_id, relationship_id=rid,
-                    source_event_ids=source_event_ids,
+                    related_character_id=to_character_id, source_event_ids=source_event_ids,
                 )
             return rid
 
@@ -320,7 +323,7 @@ class CharacterManager:
     def delete_relationship(self, world_id, relationship_id):
         with self.db.connect() as c:
             row = c.execute(
-                "SELECT from_character_id,relation_type,description,strength,status FROM character_relationships WHERE world_id=? AND relationship_id=?",
+                "SELECT from_character_id,to_character_id,relation_type,description,strength,status FROM character_relationships WHERE world_id=? AND relationship_id=?",
                 (world_id, relationship_id),
             ).fetchone()
             if not row:
@@ -330,7 +333,7 @@ class CharacterManager:
                 {"type": row["relation_type"], "description": row["description"],
                  "strength": row["strength"], "status": row["status"]},
                 None, source="manual", character_id=row["from_character_id"],
-                relationship_id=relationship_id,
+                relationship_id=relationship_id, related_character_id=row["to_character_id"],
             )
             cur=c.execute("DELETE FROM character_relationships WHERE world_id=? AND relationship_id=?",(world_id,relationship_id))
             return cur.rowcount==1
@@ -339,8 +342,8 @@ class CharacterManager:
         sql = "SELECT * FROM character_relationship_history WHERE world_id=?"
         args = [world_id]
         if character_id:
-            sql += " AND character_id=?"
-            args.append(character_id)
+            sql += " AND (character_id=? OR related_character_id=?)"
+            args.extend([character_id, character_id])
         sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
         args.append(max(1, min(500, int(limit))))
         with self.db.connect() as c:

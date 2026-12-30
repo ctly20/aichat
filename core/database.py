@@ -127,6 +127,7 @@ class Database:
                 world_id TEXT NOT NULL,
                 character_id TEXT,
                 relationship_id TEXT,
+                related_character_id TEXT,
                 field_name TEXT NOT NULL,
                 old_value_json TEXT NOT NULL DEFAULT 'null',
                 new_value_json TEXT NOT NULL DEFAULT 'null',
@@ -256,6 +257,17 @@ class Database:
             history_columns = {r["name"] for r in c.execute("PRAGMA table_info(character_relationship_history)").fetchall()}
             if "source_event_ids_json" not in history_columns:
                 c.execute("ALTER TABLE character_relationship_history ADD COLUMN source_event_ids_json TEXT NOT NULL DEFAULT '[]'")
+            if "related_character_id" not in history_columns:
+                c.execute("ALTER TABLE character_relationship_history ADD COLUMN related_character_id TEXT")
+            # Backfill the opposite endpoint for historical entries whose relationship still exists.
+            c.execute("""UPDATE character_relationship_history
+                SET related_character_id=(
+                    SELECT r.to_character_id FROM character_relationships r
+                    WHERE r.world_id=character_relationship_history.world_id
+                      AND r.relationship_id=character_relationship_history.relationship_id
+                )
+                WHERE related_character_id IS NULL AND relationship_id IS NOT NULL""")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_relationship_history_related ON character_relationship_history(world_id,related_character_id,created_at)")
             wc_columns = {r["name"] for r in c.execute("PRAGMA table_info(world_characters)").fetchall()}
             if "core_json" not in wc_columns:
                 c.execute("ALTER TABLE world_characters ADD COLUMN core_json TEXT NOT NULL DEFAULT '{}'")
