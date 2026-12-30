@@ -30,6 +30,67 @@ def _relevance(query, value):
     return overlap + phrase * 2.0
 
 
+def _resolve_scene_scope(roster, state, event_rows):
+    """Resolve the current scene roster without promoting off-screen NPCs into it."""
+    by_id = {item["character_id"]: item for item in roster}
+    unknown_locations = {"", "未知", "unknown", "none", "null"}
+
+    def clean_location(value):
+        return str(value or "").strip().casefold()
+
+    location = str(state.get("current_location") or state.get("scene_location") or "未知").strip()
+    location_key = clean_location(location)
+    stored_location = clean_location(state.get("scene_location"))
+    stored_ids = state.get("scene_participant_ids", [])
+    if not isinstance(stored_ids, list):
+        stored_ids = []
+    # A saved participant list is valid only for the location where it was recorded.
+    if stored_location and location_key not in unknown_locations and stored_location != location_key:
+        stored_ids = []
+
+    scene_ids = {cid for cid in stored_ids if isinstance(cid, str) and cid in by_id}
+    if location_key not in unknown_locations:
+        for item in roster:
+            candidate = clean_location(item.get("dynamic", {}).get("current_location"))
+            if candidate == location_key:
+                scene_ids.add(item["character_id"])
+
+    # If location metadata is incomplete, use only the latest explicitly recorded event
+    # participants. Never fall back to the entire world roster.
+    if not scene_ids:
+        for row in event_rows:
+            try:
+                event = json.loads(row["event_json"])
+            except (TypeError, ValueError, json.JSONDecodeError):
+                continue
+            participants = event.get("participants", [])
+            if not isinstance(participants, list):
+                continue
+            valid_ids = {cid for cid in participants if isinstance(cid, str) and cid in by_id}
+            if not valid_ids:
+                continue
+            event_location = str(event.get("location") or "未知").strip()
+            event_location_key = clean_location(event_location)
+            if location_key not in unknown_locations:
+                if event_location_key not in unknown_locations and event_location_key != location_key:
+                    continue
+            else:
+                if event_location_key not in unknown_locations:
+                    location = event_location
+                    location_key = event_location_key
+            scene_ids = valid_ids
+            break
+
+    # Do not retain participants whose known location conflicts with the current scene.
+    if location_key not in unknown_locations:
+        scene_ids = {
+            cid for cid in scene_ids
+            if clean_location(by_id[cid].get("dynamic", {}).get("current_location")) in unknown_locations
+            or clean_location(by_id[cid].get("dynamic", {}).get("current_location")) == location_key
+        }
+    return location, scene_ids
+
+
 def _compact_character(item):
     core = item.get("core", {})
     dynamic = item.get("dynamic", {})
@@ -141,8 +202,10 @@ class ContextBuilder:
         )
 
         roster = CharacterManager(self.db).list_world(world_id)
+        scene_location, scene_ids = _resolve_scene_scope(roster, state, event_rows)
+        scene_roster = [item for item in roster if item["character_id"] in scene_ids]
         ranked_characters = sorted(
-            roster,
+            scene_roster,
             key=lambda item: (
                 not bool(item.get("active", False)),
                 -_relevance(
@@ -156,11 +219,8 @@ class ContextBuilder:
                 item.get("canonical_name", ""),
             ),
         )
-        # Keep all characters in small worlds; in large worlds retain active and relevant NPCs.
-        if len(ranked_characters) > 12:
-            selected = ranked_characters[:12]
-        else:
-            selected = ranked_characters
+        # Only people physically recorded in this scene enter the narrator's character context.
+        selected = ranked_characters[:12]
         characters = [_compact_character(item) for item in selected]
         selected_names = {item.get("canonical_name", "") for item in selected}
         selected_ids = {item.get("character_id") for item in selected}
@@ -198,15 +258,7 @@ class ContextBuilder:
             max_chars=min(5000, max(400, int(context_window * 0.28))),
         )
 
-        npc_context = NPCDirector(self.db).build_context(world_id)
-        npc_context["npc_profiles"] = [
-            item for item in npc_context.get("npc_profiles", [])
-            if item.get("name") in selected_names
-        ]
-        npc_context["character_relationships"] = [
-            item for item in npc_context.get("character_relationships", [])
-            if item.get("from") in selected_names and item.get("to") in selected_names
-        ]
+        npc_context = NPCDirector(self.db).build_context(world_id, character_ids=selected_ids)
 
         from core.world_simulation import WorldSimulation
         simulation_context = WorldSimulation(self.db).context(world_id)
@@ -243,6 +295,13 @@ class ContextBuilder:
             "hard_rules": json.dumps(lore["hard"], ensure_ascii=False),
             "soft_lore": json.dumps(soft_lore, ensure_ascii=False),
             "world_state": json.dumps(state, ensure_ascii=False),
+            "scene_presence": json.dumps({
+                "location": scene_location,
+                "scene": state.get("current_scene", "未知"),
+                "participants": [item.get("canonical_name", "") for item in selected],
+                "participant_ids": [item.get("character_id") for item in selected],
+                "rule": "只有名单内人物能在当前场景发言、行动或呈现即时心理；名单外人物不得突然到场。",
+            }, ensure_ascii=False),
             "character_state": json.dumps(characters, ensure_ascii=False),
             "npc_agency": json.dumps(npc_context, ensure_ascii=False),
             "world_simulation": json.dumps(simulation_context, ensure_ascii=False),
@@ -259,6 +318,8 @@ class ContextBuilder:
         report["selection"] = {
             "characters_included": len(characters),
             "characters_total": len(roster),
+            "off_scene_characters_excluded": max(0, len(roster) - len(scene_roster)),
+            "scene_participants": len(scene_roster),
             "soft_lore_included": len(soft_lore),
             "summaries_included": len(summaries),
             "events_included": len(recent_events),
