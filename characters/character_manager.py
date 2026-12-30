@@ -6,7 +6,7 @@ class CharacterManager:
 
     @staticmethod
     def _write_history(conn, world_id, field_name, old_value, new_value,
-                       source="auto", character_id=None, relationship_id=None, source_event_ids=None):
+                       source="auto", character_id=None, relationship_id=None, related_character_id=None, source_event_ids=None):
         if old_value == new_value:
             return False
         conn.execute(
@@ -241,7 +241,7 @@ class CharacterManager:
                         ON CONFLICT(world_id,from_character_id,to_character_id,relation_type)
                         DO UPDATE SET description=excluded.description,strength=excluded.strength,status=excluded.status,updated_at=excluded.updated_at""",
                         ("rel_"+uuid.uuid4().hex[:12],world_id,left,right,rel["relation_type"],rel["description"],rel["strength"],rel["status"],rel["source"],now_iso()))
-            c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
+            # Preserve historical attribution when a duplicate character is merged.\n            c.execute("UPDATE character_relationship_history SET character_id=? WHERE world_id=? AND character_id=?",(keep_id,world_id,remove_id))\n            c.execute("UPDATE character_relationship_history SET related_character_id=? WHERE world_id=? AND related_character_id=?",(keep_id,world_id,remove_id))\n            c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
                          description="", strength=0, status="active", source="manual", source_event_ids=None):
@@ -320,7 +320,7 @@ class CharacterManager:
     def delete_relationship(self, world_id, relationship_id):
         with self.db.connect() as c:
             row = c.execute(
-                "SELECT from_character_id,relation_type,description,strength,status FROM character_relationships WHERE world_id=? AND relationship_id=?",
+                "SELECT from_character_id,to_character_id,relation_type,description,strength,status FROM character_relationships WHERE world_id=? AND relationship_id=?",
                 (world_id, relationship_id),
             ).fetchone()
             if not row:
