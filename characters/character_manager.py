@@ -50,6 +50,98 @@ class CharacterManager:
                     state=json.loads(instance["state_json"]); state["active_profile"]=stage
                     c.execute("UPDATE world_plugin_instances SET active_profile=?,state_json=?,updated_at=? WHERE world_id=? AND plugin_id=? AND character_id=?",
                               (stage,json.dumps(state,ensure_ascii=False),now_iso(),world_id,instance["plugin_id"],character_id))
+    def apply_analysis_update(self, world_id, character_id, proposed=None, patch=None):
+        """Apply analyzer-derived dynamic state without overriding manually locked fields."""
+        proposed = proposed if isinstance(proposed, dict) else {}
+        patch = patch if isinstance(patch, dict) else {}
+        list_fields = {"goals", "knowledge", "injuries", "inventory"}
+        string_fields = {
+            "opinion_of_player", "relationship_progress", "current_state",
+            "current_location", "current_intention", "schedule",
+            "current_personality_stage",
+        }
+        changed = False
+        with self.db.connect() as c:
+            row = c.execute(
+                "SELECT dynamic_json FROM world_characters WHERE world_id=? AND character_id=?",
+                (world_id, character_id),
+            ).fetchone()
+            if not row:
+                raise ValueError("当前世界不存在该角色")
+            dynamic = json.loads(row["dynamic_json"] or "{}")
+            locked = set(dynamic.get("_manual_fields", [])) | set(dynamic.get("_npc_manual_fields", []))
+            for key, value in proposed.items():
+                if key == "affection" or key in locked or value in (None, "", "未知"):
+                    continue
+                if key in list_fields and isinstance(value, list):
+                    clean = [str(item).strip()[:300] for item in value[:12] if str(item).strip()]
+                    if dynamic.get(key) != clean:
+                        dynamic[key] = clean
+                        changed = True
+                elif key in string_fields and isinstance(value, str):
+                    clean = value.strip()[:1000]
+                    if clean and dynamic.get(key) != clean:
+                        dynamic[key] = clean
+                        changed = True
+                elif key == "autonomy_enabled" and isinstance(value, bool):
+                    if dynamic.get(key) != value:
+                        dynamic[key] = value
+                        changed = True
+            delta = patch.get("affection_delta")
+            if (
+                "affection" not in locked
+                and isinstance(delta, (int, float))
+                and not isinstance(delta, bool)
+            ):
+                try:
+                    current = int(dynamic.get("affection", 0) or 0)
+                except (TypeError, ValueError):
+                    current = 0
+                bounded_delta = max(-10, min(10, int(delta)))
+                updated = max(-100, min(100, current + bounded_delta))
+                if updated != current:
+                    dynamic["affection"] = updated
+                    changed = True
+            for key in (
+                "opinion_of_player", "relationship_progress", "current_state",
+                "current_location", "injuries", "inventory",
+            ):
+                value = patch.get(key)
+                if key in locked or value is None:
+                    continue
+                if key in list_fields:
+                    if not isinstance(value, list):
+                        continue
+                    value = [str(item).strip()[:300] for item in value[:12] if str(item).strip()]
+                elif not isinstance(value, str):
+                    continue
+                else:
+                    value = value.strip()[:1000]
+                if value and dynamic.get(key) != value:
+                    dynamic[key] = value
+                    changed = True
+            if changed:
+                c.execute(
+                    "UPDATE world_characters SET dynamic_json=?,last_seen=? WHERE world_id=? AND character_id=?",
+                    (json.dumps(dynamic, ensure_ascii=False), now_iso(), world_id, character_id),
+                )
+                stage = dynamic.get("current_personality_stage")
+                if stage:
+                    instances = c.execute(
+                        "SELECT plugin_id,state_json FROM world_plugin_instances WHERE world_id=? AND character_id=?",
+                        (world_id, character_id),
+                    ).fetchall()
+                    for instance in instances:
+                        state = json.loads(instance["state_json"] or "{}")
+                        state["active_profile"] = stage
+                        c.execute(
+                            "UPDATE world_plugin_instances SET active_profile=?,state_json=?,updated_at=? "
+                            "WHERE world_id=? AND plugin_id=? AND character_id=?",
+                            (stage, json.dumps(state, ensure_ascii=False), now_iso(),
+                             world_id, instance["plugin_id"], character_id),
+                        )
+        return changed
+
     def set_active(self, world_id, character_id, active):
         with self.db.connect() as c:
             c.execute("UPDATE world_characters SET active=? WHERE world_id=? AND character_id=?",(int(active),world_id,character_id))
