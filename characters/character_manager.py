@@ -279,7 +279,7 @@ class CharacterManager:
                         c, world_id, "relationship_" + field_name,
                         previous[field_name], new_value, source=source,
                         character_id=from_character_id, relationship_id=row["relationship_id"],
-                        source_event_ids=source_event_ids,
+                        related_character_id=to_character_id, source_event_ids=source_event_ids,
                     )
                 return row["relationship_id"]
             rid="rel_"+uuid.uuid4().hex[:12]
@@ -294,7 +294,7 @@ class CharacterManager:
                 self._write_history(
                     c, world_id, "relationship_" + field_name, None, value,
                     source=source, character_id=from_character_id, relationship_id=rid,
-                    source_event_ids=source_event_ids,
+                    related_character_id=to_character_id, source_event_ids=source_event_ids,
                 )
             return rid
 
@@ -330,7 +330,7 @@ class CharacterManager:
                 {"type": row["relation_type"], "description": row["description"],
                  "strength": row["strength"], "status": row["status"]},
                 None, source="manual", character_id=row["from_character_id"],
-                relationship_id=relationship_id,
+                relationship_id=relationship_id, related_character_id=row["to_character_id"],
             )
             cur=c.execute("DELETE FROM character_relationships WHERE world_id=? AND relationship_id=?",(world_id,relationship_id))
             return cur.rowcount==1
