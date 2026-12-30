@@ -318,6 +318,26 @@ class CharacterManager:
                            WHERE world_id=? AND observer_character_id=? AND target_character_id=?""",
                         (new_observer, new_target, now_iso(), world_id, old_observer, old_target),
                     )
+            state_row = c.execute(
+                "SELECT state_json FROM world_states WHERE world_id=?",
+                (world_id,),
+            ).fetchone()
+            if state_row:
+                try:
+                    state_data = json.loads(state_row["state_json"] or "{}")
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    state_data = {}
+                participants = state_data.get("scene_participant_ids", [])
+                if isinstance(participants, list):
+                    state_data["scene_participant_ids"] = list(dict.fromkeys(
+                        keep_id if item == remove_id else item
+                        for item in participants
+                        if isinstance(item, str)
+                    ))
+                    c.execute(
+                        "UPDATE world_states SET state_json=?,version=version+1,updated_at=? WHERE world_id=?",
+                        (json.dumps(state_data, ensure_ascii=False), now_iso(), world_id),
+                    )
             c.execute("DELETE FROM world_characters WHERE world_id=? AND character_id=?",(world_id,remove_id))
 
     def set_relationship(self, world_id, from_character_id, to_character_id, relation_type,
