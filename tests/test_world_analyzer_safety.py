@@ -16,6 +16,45 @@ class WorldAnalyzerSafetyTests(unittest.TestCase):
         self.world_id = self.db.active_world()["world_id"]
         self.manager = CharacterManager(self.db)
 
+    def test_world_state_patch_rejects_wrong_types_and_unknown_fields(self):
+        self.manager.create(self.world_id, "艾琳", {"name": "艾琳"})
+        from core.world_manager import WorldStateManager
+        states = WorldStateManager(self.db)
+        states.save_state(self.world_id, {
+            "current_time": "清晨",
+            "current_location": "大厅",
+            "current_scene": "早餐前",
+            "active_factions": ["家族"],
+            "active_events": [],
+            "scene_participant_ids": ["existing-character"],
+        })
+
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return json.dumps({
+                    "characters": [],
+                    "world_state_patch": {
+                        "current_time": ["错误类型"],
+                        "current_location": {"unexpected": "object"},
+                        "current_scene": "餐厅",
+                        "active_factions": ["家族", {"unexpected": "object"}],
+                        "untrusted_extra_field": {"should": "not persist"},
+                    },
+                    "events": [],
+                    "character_updates": [],
+                }, ensure_ascii=False)
+
+        WorldAnalyzer(self.db, FakeAPI(), {"model_id": "fake"}).analyze(
+            self.world_id, "user: 你好\\nassistant: 你好"
+        )
+        state = states.get_state(self.world_id)
+        self.assertEqual(state["current_time"], "清晨")
+        self.assertEqual(state["current_location"], "大厅")
+        self.assertEqual(state["current_scene"], "餐厅")
+        self.assertEqual(state["active_factions"], ["家族"])
+        self.assertNotIn("untrusted_extra_field", state)
+        self.assertEqual(state["scene_participant_ids"], ["existing-character"])
+
     def test_ai_created_character_fields_are_type_sanitized(self):
         existing_id = self.manager.create(
             self.world_id, "艾琳", {"name": "艾琳"},
