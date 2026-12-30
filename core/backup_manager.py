@@ -115,6 +115,13 @@ class BackupManager:
     @staticmethod
     def _validate_import_json(tables, global_characters, global_plugins):
         """Reject malformed JSON columns before an imported world can be committed."""
+        def finite_number(value):
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                return False
+            try:
+                return math.isfinite(float(value))
+            except (TypeError, ValueError, OverflowError):
+                return False
         def reject_constant(value):
             raise ValueError(f"非标准 JSON 数值：{value}")
 
@@ -174,8 +181,7 @@ class BackupManager:
         # and NPC/world simulation after import.
         for index, row in enumerate(tables.get("character_relationships", [])):
             strength = row.get("strength", 0)
-            if (not isinstance(strength, (int, float)) or isinstance(strength, bool)
-                    or not math.isfinite(float(strength)) or not -100 <= strength <= 100):
+            if not finite_number(strength) or not -100 <= strength <= 100:
                 raise ValueError(f"导入数据无效：character_relationships 第 {index + 1} 条 strength 必须是 -100 到 100 的有限数值")
             for field in ("relation_type", "description", "status", "source"):
                 if field in row and not isinstance(row[field], str):
@@ -185,8 +191,7 @@ class BackupManager:
             if not isinstance(awareness, str) or awareness not in {"unknown", "heard_of", "met", "acquainted"}:
                 raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 awareness 无效")
             confidence = row.get("confidence", 0.0)
-            if (not isinstance(confidence, (int, float)) or isinstance(confidence, bool)
-                    or not math.isfinite(float(confidence))):
+            if not finite_number(confidence):
                 raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 confidence 必须是有限数值")
             if "impression" in row and not isinstance(row["impression"], str):
                 raise ValueError(f"导入数据无效：character_cognition 第 {index + 1} 条 impression 必须是文本")
