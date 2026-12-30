@@ -115,6 +115,9 @@ class BackupManager:
     @staticmethod
     def _validate_import_json(tables, global_characters, global_plugins):
         """Reject malformed JSON columns before an imported world can be committed."""
+        def reject_constant(value):
+            raise ValueError(f"非标准 JSON 数值：{value}")
+
         def check(rows, fields, table_name, optional_fields=()):
             for index, row in enumerate(rows):
                 if not isinstance(row, dict):
@@ -124,7 +127,7 @@ class BackupManager:
                         continue
                     raw = row.get(field)
                     try:
-                        value = json.loads(raw) if isinstance(raw, str) else raw
+                        value = json.loads(raw, parse_constant=reject_constant) if isinstance(raw, str) else raw
                     except (TypeError, ValueError) as exc:
                         raise ValueError(
                             f"导入数据无效：{table_name}.{field} 不是有效 JSON"
