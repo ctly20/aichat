@@ -179,6 +179,10 @@ class BackupManager:
                 state_data=json.loads(state_row["state_json"])
                 if isinstance(state_data.get("active_events"),list):
                     state_data["active_events"]=[event_map.get(x,x) if isinstance(x,str) else x for x in state_data["active_events"]]
+                if isinstance(state_data.get("scene_participant_ids"),list):
+                    state_data["scene_participant_ids"]=[
+                        id_map.get(x,x) for x in state_data["scene_participant_ids"] if isinstance(x,str)
+                    ]
                 c.execute("UPDATE world_states SET state_json=? WHERE world_id=?",(json.dumps(state_data,ensure_ascii=False),new_id))
             for row in tables.get("memory_summaries",[]):
                 old_ids=json.loads(row["source_event_ids"] or "[]")
