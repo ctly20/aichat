@@ -218,6 +218,26 @@ class DatabaseIsolationTests(unittest.TestCase):
         )
         self.assertFalse(list(Path(self.tmp.name).glob("test.db.restore_*.tmp")))
 
+
+    def test_imported_unknown_lore_rule_type_is_safely_treated_as_soft(self):
+        wid=self.db.active_world()["world_id"]
+        lore_id=LoreManager(self.db).add(wid,"异常类型规则","这条规则应作为普通背景处理。","soft")
+        path=Path(self.tmp.name)/"invalid_lore_type.json"
+        manager=BackupManager(self.db)
+        manager.export_world(wid,path)
+        payload=json.loads(path.read_text(encoding="utf-8"))
+        payload["tables"]["world_lore"][0]["rule_type"]="unexpected"
+        path.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+        imported=manager.import_world(path,"异常规则导入")
+        with self.db.connect() as c:
+            row=c.execute(
+                "SELECT rule_type FROM world_lore WHERE world_id=? AND title=?",
+                (imported,"异常类型规则"),
+            ).fetchone()
+        self.assertEqual(row["rule_type"],"soft")
+        packet=ContextBuilder(self.db).build(imported,8192,1024)
+        self.assertIn("异常类型规则",packet["sections"]["soft_lore"])
+
     def test_world_export_import(self):
         first=self.db.list_worlds()[0]["world_id"]
         self.db.add_message(first,"user","导出测试")
