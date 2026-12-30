@@ -22,9 +22,13 @@ def validate_compressed_summary(summary, hard_rules=None):
     for key in SUMMARY_REQUIRED_FIELDS - {"world_state"}:
         if not isinstance(summary.get(key), list):
             raise ValueError(f"压缩结果中的 {key} 必须是数组")
-    for key in ("timeline", "characters", "events"):
+    # Historical timeline entries are allowed to be concise strings; structured
+    # character and event entries must remain objects for downstream consumers.
+    for key in ("characters", "events"):
         if any(not isinstance(item, dict) for item in summary[key]):
             raise ValueError(f"压缩结果中的 {key} 只能包含对象")
+    if any(not isinstance(item, (str, dict)) for item in summary["timeline"]):
+        raise ValueError("压缩结果中的 timeline 只能包含字符串或对象")
     # The model may summarize hard rules, but it may never rewrite or omit them.
     preserved = list(hard_rules or [])
     existing = summary.get("protected_hard_rules", [])
