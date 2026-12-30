@@ -69,7 +69,14 @@ class CharacterManager:
             if not row:
                 raise ValueError("当前世界不存在该角色")
             dynamic = json.loads(row["dynamic_json"] or "{}")
-            locked = set(dynamic.get("_manual_fields", [])) | set(dynamic.get("_npc_manual_fields", []))
+            locked = {
+                key
+                for field in ("_manual_fields", "_npc_manual_fields")
+                for values in [dynamic.get(field, [])]
+                if isinstance(values, (list, tuple, set))
+                for key in values
+                if isinstance(key, str)
+            }
             for key, value in proposed.items():
                 if key == "affection" or key in locked or value in (None, "", "未知"):
                     continue
