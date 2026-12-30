@@ -369,7 +369,7 @@ class DatabaseIsolationTests(unittest.TestCase):
                 (imported,),
             ).fetchone()["event_id"]
             imported_character = connection.execute(
-                "SELECT character_id FROM world_characters WHERE world_id=? AND canonical_name='快照角色'",
+                "SELECT wc.character_id FROM world_characters wc JOIN characters ch ON ch.character_id=wc.character_id WHERE wc.world_id=? AND ch.canonical_name='快照角色'",
                 (imported,),
             ).fetchone()["character_id"]
             imported_snapshot = connection.execute(
@@ -426,6 +426,7 @@ class DatabaseIsolationTests(unittest.TestCase):
         wid = self.db.active_world()["world_id"]
         path = Path(self.tmp.name) / "overflow_world_state.json"
         manager = BackupManager(self.db)
+        WorldStateManager(self.db).save_state(wid, {"current_location": "大厅"})
         manager.export_world(wid, path)
         original_world_ids = {row["world_id"] for row in self.db.list_worlds()}
         payload = json.loads(path.read_text(encoding="utf-8"))
