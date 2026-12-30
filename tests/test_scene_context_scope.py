@@ -65,6 +65,52 @@ class SceneContextScopeTests(unittest.TestCase):
         self.assertEqual(packet["usage"]["selection"]["off_scene_references"], 1)
 
 
+    def test_context_builder_skips_non_object_event_and_plugin_records(self):
+        from plugins.plugin_manager import PluginManager
+
+        with self.db.connect() as connection:
+            connection.execute(
+                "INSERT INTO world_events(event_id,world_id,event_json,compressed,created_at) "
+                "VALUES(?,?,?,?,?)",
+                ("non-object-event", self.world_id, "[]", 0, "2026-01-01T00:00:00+00:00"),
+            )
+        manager = PluginManager(self.db)
+        plugin_id = manager.create_character_card(
+            "当前在场角色", {"character_name": "当前在场角色", "personality_profiles": ["默认"]}
+        )
+        manager.install_to_world(self.world_id, plugin_id)
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
+                ("[]", plugin_id),
+            )
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "未知", "scene_location": "未知",
+            "scene_participant_ids": [],
+        })
+        packet = ContextBuilder(self.db).build(
+            self.world_id, 8192, 1024, memory_query="无关内容"
+        )
+        self.assertIn("character_state", packet["sections"])
+        self.assertEqual(packet["sections"]["plugin_personality"], "[]")
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE plugins SET definition_json=? WHERE plugin_id=?",
+                ('{"character_name":"当前在场角色","profile_definitions":[]}', plugin_id),
+            )
+            connection.execute(
+                "UPDATE world_characters SET dynamic_json=? WHERE world_id=? AND character_id=?",
+                ('{"current_personality_stage":{"invalid":"object"}}', self.world_id, self.a),
+            )
+        WorldStateManager(self.db).save_state(self.world_id, {
+            "current_location": "大厅", "scene_location": "大厅",
+            "scene_participant_ids": [self.a],
+        })
+        packet = ContextBuilder(self.db).build(
+            self.world_id, 8192, 1024, memory_query="无关内容"
+        )
+        self.assertIn('"profile_definition": {}', packet["sections"]["plugin_personality"])
+
     def test_analyzer_accumulates_participants_from_multiple_events_in_same_scene(self):
         class FakeAPI:
             def chat(self, *args, **kwargs):
