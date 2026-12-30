@@ -70,6 +70,61 @@ class CompressionSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "world_state"):
                 compressor.preview(world_id, [event_ids[0]])
 
+    def test_manual_preview_rejects_partial_missing_event_selection(self):
+        import tempfile
+        from pathlib import Path
+        from core.database import Database
+        from core.world_manager import WorldStateManager
+        from memory.memory_manager import ManualCompressor
+
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return "{}"
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "world.db")
+            world_id = db.active_world()["world_id"]
+            states = WorldStateManager(db)
+            event_ids = [
+                states.create_event(world_id, {"summary": f"事件{i}"})
+                for i in range(4)
+            ]
+            compressor = ManualCompressor(
+                db, FakeAPI(), {"model_id": "fake", "max_output_tokens": 2048}, states
+            )
+            with self.assertRaisesRegex(ValueError, "部分事件不存在"):
+                compressor.preview(world_id, [event_ids[0], "missing-event"])
+
+    def test_manual_preview_rejects_malformed_persisted_event(self):
+        import tempfile
+        from pathlib import Path
+        from core.database import Database
+        from core.world_manager import WorldStateManager
+        from memory.memory_manager import ManualCompressor
+
+        class FakeAPI:
+            def chat(self, *args, **kwargs):
+                return "{}"
+
+        with tempfile.TemporaryDirectory() as directory:
+            db = Database(Path(directory) / "world.db")
+            world_id = db.active_world()["world_id"]
+            states = WorldStateManager(db)
+            event_ids = [
+                states.create_event(world_id, {"summary": f"事件{i}"})
+                for i in range(4)
+            ]
+            with db.connect() as connection:
+                connection.execute(
+                    "UPDATE world_events SET event_json=? WHERE world_id=? AND event_id=?",
+                    ("[]", world_id, event_ids[0]),
+                )
+            compressor = ManualCompressor(
+                db, FakeAPI(), {"model_id": "fake", "max_output_tokens": 2048}, states
+            )
+            with self.assertRaisesRegex(ValueError, "格式无效"):
+                compressor.preview(world_id, [event_ids[0]])
+
     def test_failed_compression_commit_rolls_back_snapshot_and_summary(self):
         import json
         import sqlite3
