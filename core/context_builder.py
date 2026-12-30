@@ -38,7 +38,9 @@ def _resolve_scene_scope(roster, state, event_rows):
     def clean_location(value):
         return str(value or "").strip().casefold()
 
-    location = str(state.get("current_location") or state.get("scene_location") or "未知").strip()
+    location = str(state.get("current_location") or "").strip()
+    if clean_location(location) in unknown_locations:
+        location = str(state.get("scene_location") or "未知").strip()
     location_key = clean_location(location)
     stored_location = clean_location(state.get("scene_location"))
     stored_ids = state.get("scene_participant_ids", [])
