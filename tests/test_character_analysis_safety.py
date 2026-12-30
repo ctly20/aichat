@@ -74,6 +74,34 @@ class CharacterAnalysisSafetyTests(unittest.TestCase):
         dynamic = self.manager.list_world(self.world_id)[0]["dynamic"]
         self.assertEqual(dynamic["current_location"], "花园")
 
+    def test_character_listing_survives_malformed_persisted_json(self):
+        cid = self._character({"current_location": "大厅"})
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE world_characters SET core_json=?,dynamic_json=? "
+                "WHERE world_id=? AND character_id=?",
+                ("[]", "{broken", self.world_id, cid),
+            )
+        item = next(
+            value for value in self.manager.list_world(self.world_id)
+            if value["character_id"] == cid
+        )
+        self.assertEqual(item["canonical_name"], "艾琳")
+        self.assertEqual(item["core"], {})
+        self.assertEqual(item["dynamic"], {})
+        self.manager.update_core(
+            self.world_id, cid, {"name": "艾琳", "description": "已恢复档案"}, source="manual"
+        )
+        self.manager.update_dynamic(
+            self.world_id, cid, {"affection": 12}, touch_seen=False
+        )
+        repaired = next(
+            value for value in self.manager.list_world(self.world_id)
+            if value["character_id"] == cid
+        )
+        self.assertEqual(repaired["core"]["description"], "已恢复档案")
+        self.assertEqual(repaired["dynamic"]["affection"], 12)
+
     def test_updates_are_world_scoped(self):
         cid = self._character({"current_location": "厨房"})
         other = self.db.create_world("隔离世界", activate=False)
