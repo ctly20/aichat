@@ -171,7 +171,7 @@ def _nvidia_gpus():
                 continue
 
             def mib_value(value):
-                match = re.fullmatch(r"\\s*(\\d+)\\s*(?:MiB)?\\s*", value, re.I)
+                match = re.fullmatch(r"\s*(\d+)\s*(?:MiB)?\s*", value, re.I)
                 return int(match.group(1)) if match else None
 
             total, used, free = (mib_value(value) for value in parts[2:5])
