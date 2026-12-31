@@ -1,5 +1,5 @@
 import json
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QThread, Signal, QTimer
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit,
     QFormLayout, QComboBox, QSpinBox, QLineEdit, QMessageBox, QGroupBox
@@ -8,12 +8,24 @@ from ai.hardware_profile import detect_hardware
 from ai.local_runtime import _normalize_tensor_split
 
 
+class HardwareDetectionWorker(QThread):
+    completed = Signal(dict)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            self.completed.emit(detect_hardware())
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class HardwareDialog(QDialog):
     """Hardware inventory, live telemetry and persistent llama.cpp controls."""
 
     def __init__(self, db, parent=None):
         super().__init__(parent)
         self.db = db
+        self._detection_worker = None
         self.setWindowTitle("硬件检测与算力管理")
         self.resize(700, 760)
         layout = QVBoxLayout(self)
@@ -103,48 +115,59 @@ class HardwareDialog(QDialog):
         return f"{value}{suffix}" if value is not None else "无法获取"
 
     def refresh(self):
+        worker = self._detection_worker
+        if worker is not None and worker.isRunning():
+            return
         self.refresh_button.setEnabled(False)
-        try:
-            profile = detect_hardware()
-            cpu = profile.get("cpu") or {}
-            lines = [
-                "【CPU】",
-                f"型号：{cpu.get('name') or '无法识别'}",
-                f"物理核心：{self._value(cpu.get('physical_cores'))}",
-                f"逻辑处理器 / 线程：{self._value(cpu.get('logical_processors'))}",
-                f"CPU 使用率：{self._value(cpu.get('utilization_percent'), '%')}",
-                "",
-                "【系统内存】",
-                f"总内存：{self._value(profile.get('ram_gib'), ' GB')}",
-                f"可用内存：{self._value(profile.get('ram_available_gib'), ' GB')}",
-                f"内存占用：{self._value(profile.get('ram_used_percent'), '%')}",
-                "",
-                f"【显卡】（识别到 {profile.get('gpu_count', len(profile.get('gpus') or []))} 张）",
-            ]
-            for index, gpu in enumerate(profile.get("gpus") or [], 1):
-                lines.extend([
-                    f"{index}. {gpu.get('name', '未知显卡')}（{gpu.get('vendor', '未知厂商')}）",
-                    f"   显存总量：{self._value(gpu.get('vram_total_gib'), ' GB')}",
-                    f"   已用 / 可用显存：{self._value(gpu.get('vram_used_gib'), ' GB')} / {self._value(gpu.get('vram_free_gib'), ' GB')}",
-                    f"   GPU 使用率：{self._value(gpu.get('utilization_percent'), '%')}",
-                    f"   数据来源：{gpu.get('telemetry', '未知')}",
-                ])
-            if not profile.get("gpus"):
-                lines.append("未识别到显卡，或当前系统未提供设备信息。")
+        worker = HardwareDetectionWorker(self)
+        self._detection_worker = worker
+        worker.completed.connect(self._show_profile)
+        worker.failed.connect(self._show_detection_error)
+        worker.finished.connect(lambda: self.refresh_button.setEnabled(True))
+        worker.start()
+
+    def _show_profile(self, profile):
+        cpu = profile.get("cpu") or {}
+        lines = [
+            "【CPU】",
+            f"型号：{cpu.get('name') or '无法识别'}",
+            f"物理核心：{self._value(cpu.get('physical_cores'))}",
+            f"逻辑处理器 / 线程：{self._value(cpu.get('logical_processors'))}",
+            f"CPU 使用率：{self._value(cpu.get('utilization_percent'), '%')}",
+            "",
+            "【系统内存】",
+            f"总内存：{self._value(profile.get('ram_gib'), ' GB')}",
+            f"可用内存：{self._value(profile.get('ram_available_gib'), ' GB')}",
+            f"内存占用：{self._value(profile.get('ram_used_percent'), '%')}",
+            "",
+            f"【显卡】（识别到 {profile.get('gpu_count', len(profile.get('gpus') or []))} 张）",
+        ]
+        for index, gpu in enumerate(profile.get("gpus") or [], 1):
             lines.extend([
-                "",
-                "【计算后端】",
-                f"NVIDIA CUDA 设备：{'已检测到' if profile.get('nvidia_available') else '未检测到'}",
-                f"Vulkan 运行时：{'已检测到' if profile.get('vulkan_available') else '未检测到'}",
-                "",
-                "实时数据每 3 秒刷新。无法取得的遥测明确显示为“无法获取”，不会用估算值冒充实测值。",
+                f"{index}. {gpu.get('name', '未知显卡')}（{gpu.get('vendor', '未知厂商')}）",
+                f"   显存总量：{self._value(gpu.get('vram_total_gib'), ' GB')}",
+                f"   已用 / 可用显存：{self._value(gpu.get('vram_used_gib'), ' GB')} / {self._value(gpu.get('vram_free_gib'), ' GB')}",
+                f"   GPU 使用率：{self._value(gpu.get('utilization_percent'), '%')}",
+                f"   数据来源：{gpu.get('telemetry', '未知')}",
             ])
-            self.report.setPlainText("\n".join(lines))
-        except Exception as exc:
-            self.report.setPlainText(f"硬件检测失败：{exc}")
-        finally:
-            self.refresh_button.setEnabled(True)
+        if not profile.get("gpus"):
+            lines.append("未识别到显卡，或当前系统未提供设备信息。")
+        lines.extend([
+            "",
+            "【计算后端】",
+            f"NVIDIA CUDA 设备：{'已检测到' if profile.get('nvidia_available') else '未检测到'}",
+            f"Vulkan 运行时：{'已检测到' if profile.get('vulkan_available') else '未检测到'}",
+            "",
+            "实时数据每 3 秒刷新。硬件检测在后台执行，不会阻塞设置窗口；无法取得的遥测显示为“无法获取”。",
+        ])
+        self.report.setPlainText("\\n".join(lines))
+
+    def _show_detection_error(self, error):
+        self.report.setPlainText(f"硬件检测失败：{error}")
 
     def closeEvent(self, event):
         self.timer.stop()
+        worker = self._detection_worker
+        if worker is not None and worker.isRunning():
+            worker.wait()
         super().closeEvent(event)
