@@ -19,7 +19,7 @@ class LocalRuntimeWorker(QThread):
         try:
             url, mode = self.manager.start_server(
                 self.model_path, self.model_alias, self.context_window, self.port,
-                self.runtime_mode, self.executable_path
+                self.runtime_mode, self.executable_path, self.compute_settings
             )
             self.ready.emit(url, mode)
         except Exception as exc:
