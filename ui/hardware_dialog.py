@@ -1,4 +1,3 @@
-import json
 from PySide6.QtCore import QThread, Signal, QTimer
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit,
@@ -160,7 +159,7 @@ class HardwareDialog(QDialog):
             "",
             "实时数据每 3 秒刷新。硬件检测在后台执行，不会阻塞设置窗口；无法取得的遥测显示为“无法获取”。",
         ])
-        self.report.setPlainText("\\n".join(lines))
+        self.report.setPlainText("\n".join(lines))
 
     def _show_detection_error(self, error):
         self.report.setPlainText(f"硬件检测失败：{error}")
