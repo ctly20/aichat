@@ -268,7 +268,10 @@ def recommend_runtime(model_path, requested_context=8192, profile=None):
 
     ram = profile.get("ram_gib")
     gpus = profile.get("gpus") or []
-    nvidia = [gpu for gpu in gpus if gpu.get("vendor") == "NVIDIA" or gpu.get("vram_free_gib") is not None]
+    # Only NVIDIA devices may select the CUDA backend. Keep vendor-less legacy
+    # profiles compatible, but never infer NVIDIA from a non-NVIDIA adapter's VRAM.
+    nvidia = [gpu for gpu in gpus if gpu.get("vendor") == "NVIDIA"
+              or (not gpu.get("vendor") and gpu.get("vram_free_gib") is not None)]
     measured = [gpu for gpu in nvidia if float(gpu.get("vram_free_gib") or 0) > 0]
 
     if measured:
