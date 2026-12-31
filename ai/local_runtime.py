@@ -187,7 +187,7 @@ class LocalRuntimeManager:
         except Exception:
             return False
 
-    def start_server(self, model_path, model_alias, context_window=8192, port=9931, runtime_mode="managed", executable_path=""):
+    def start_server(self, model_path, model_alias, context_window=8192, port=9931, runtime_mode="managed", executable_path="", compute_settings=None):
         model = Path(model_path).expanduser().resolve() if runtime_mode != "external" else None
         base = f"http://127.0.0.1:{int(port)}"
         if self.process and self.process.poll() is None:
