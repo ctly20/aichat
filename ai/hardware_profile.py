@@ -4,6 +4,7 @@ Detection is best-effort: unavailable telemetry is represented as None, never
 as fabricated zeroes. NVIDIA telemetry comes from nvidia-smi; Windows CIM is
 used to identify CPU and non-NVIDIA display adapters without optional packages.
 """
+import csv
 import json
 import os
 import platform
@@ -164,23 +165,27 @@ def _nvidia_gpus():
         if result.returncode != 0:
             return []
         devices = []
-        for line in result.stdout.splitlines():
-            parts = [part.strip() for part in line.split(",")]
-            if len(parts) < 6:
+        for row in csv.reader(result.stdout.splitlines(), skipinitialspace=True):
+            parts = [part.strip() for part in row]
+            if len(parts) < 6 or not parts[1]:
                 continue
+
+            def mib_value(value):
+                match = re.fullmatch(r"\\s*(\\d+)\\s*(?:MiB)?\\s*", value, re.I)
+                return int(match.group(1)) if match else None
+
+            total, used, free = (mib_value(value) for value in parts[2:5])
             try:
-                total, used, free = (int(re.sub(r"[^0-9]", "", value)) for value in parts[2:5])
-            except ValueError:
-                continue
-            try:
-                utilization = int(re.sub(r"[^0-9]", "", parts[5]))
+                utilization = int(parts[5].strip().rstrip("%"))
+                if not 0 <= utilization <= 100:
+                    utilization = None
             except ValueError:
                 utilization = None
             devices.append({
                 "index": parts[0], "name": parts[1], "vendor": "NVIDIA",
-                "vram_total_gib": round(total / 1024, 2),
-                "vram_used_gib": round(used / 1024, 2),
-                "vram_free_gib": round(free / 1024, 2),
+                "vram_total_gib": round(total / 1024, 2) if total is not None else None,
+                "vram_used_gib": round(used / 1024, 2) if used is not None else None,
+                "vram_free_gib": round(free / 1024, 2) if free is not None else None,
                 "utilization_percent": utilization, "telemetry": "nvidia-smi",
             })
         return devices
