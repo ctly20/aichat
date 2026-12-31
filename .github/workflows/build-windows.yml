@@ -36,11 +36,11 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Build Windows application (final release only)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 61)
         run: python -m PyInstaller --noconfirm --clean WorldSystem.spec
 
       - name: Verify executable (final release only)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 61)
         shell: pwsh
         run: |
           $exe = 'dist/WorldSystem/WorldSystem.exe'
@@ -50,12 +50,12 @@ jobs:
           Get-Item $exe | Format-List FullName, Length
 
       - name: Package application folder (final release only)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 61)
         shell: pwsh
         run: Compress-Archive -Path dist/WorldSystem -DestinationPath WorldSystem-Windows-x64.zip -Force
 
       - name: Upload EXE artifact (final release only)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.number == 61)
         uses: actions/upload-artifact@v4
         with:
           name: WorldSystem-Windows-x64
