@@ -79,7 +79,7 @@ class HardwareRecommendationTests(unittest.TestCase):
         with patch("ai.hardware_profile.shutil.which", return_value="nvidia-smi"), \
              patch("ai.hardware_profile.subprocess.run", return_value=SimpleNamespace(
                  returncode=0,
-                 stdout="0, NVIDIA Test, 24576, [N/A], [N/A], [N/A]\\n",
+                 stdout="0, NVIDIA Test, 24576, [N/A], [N/A], [N/A]\n",
              )):
             devices = __import__("ai.hardware_profile", fromlist=["_nvidia_gpus"])._nvidia_gpus()
         self.assertEqual(len(devices), 1)
