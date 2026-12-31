@@ -240,12 +240,12 @@ class LocalRuntimeManager:
             if not server or not server.is_file() or server.name.casefold() != "llama-server.exe":
                 raise RuntimeErrorDetail("请在本地 AI 管理中选择有效的 llama-server.exe。")
             backend = "manual"
-            recommendation["gpu_layers"] = 99 if recommendation["backend"] in ("cuda", "vulkan") else 0
+            recommendation["gpu_layers"] = (99 if requested_backend == "auto" else int(compute_settings.get("gpu_layers", 99))) if recommendation["backend"] in ("cuda", "vulkan") else 0
         elif runtime_mode == "managed":
             try:
                 server, backend = self._download_runtime(backend)
                 recommendation["backend"] = backend
-                recommendation["gpu_layers"] = 99 if backend in ("cuda", "vulkan") else 0
+                recommendation["gpu_layers"] = (99 if requested_backend == "auto" else int(compute_settings.get("gpu_layers", 99))) if backend in ("cuda", "vulkan") else 0
             except Exception as first_error:
                 if backend == "cpu":
                     raise
