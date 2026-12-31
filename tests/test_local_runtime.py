@@ -248,5 +248,27 @@ class LocalRuntimeAssetTests(unittest.TestCase):
             self.assertFalse((target / "old.txt").exists())
             self.assertEqual((target / "new.txt").read_text(encoding="utf-8"), "new")
 
+class TensorSplitValidationTests(unittest.TestCase):
+    def test_tensor_split_whitespace_is_normalized(self):
+        from ai.local_runtime import _normalize_tensor_split
+        self.assertEqual(_normalize_tensor_split(" 1, 1.5, 2 "), "1,1.5,2")
+
+    def test_tensor_split_rejects_single_gpu_value(self):
+        from ai.local_runtime import _normalize_tensor_split, RuntimeErrorDetail
+        with self.assertRaises(RuntimeErrorDetail):
+            _normalize_tensor_split("1")
+
+    def test_tensor_split_rejects_zero_negative_and_non_finite_values(self):
+        from ai.local_runtime import _normalize_tensor_split, RuntimeErrorDetail
+        for value in ("1,0", "1,-2", "1,nan", "1,inf", "1,1e309"):
+            with self.subTest(value=value):
+                with self.assertRaises(RuntimeErrorDetail):
+                    _normalize_tensor_split(value)
+
+    def test_empty_tensor_split_remains_automatic(self):
+        from ai.local_runtime import _normalize_tensor_split
+        self.assertEqual(_normalize_tensor_split("  "), "")
+
+
 if __name__ == "__main__":
     unittest.main()
