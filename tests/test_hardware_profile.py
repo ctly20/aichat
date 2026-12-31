@@ -74,6 +74,21 @@ class HardwareRecommendationTests(unittest.TestCase):
         self.assertEqual(result["backend"], "cpu")
         self.assertEqual(result["context_window"], 8192)
 
+    def test_nvidia_device_remains_visible_when_some_telemetry_is_unavailable(self):
+        from types import SimpleNamespace
+        with patch("ai.hardware_profile.shutil.which", return_value="nvidia-smi"), \
+             patch("ai.hardware_profile.subprocess.run", return_value=SimpleNamespace(
+                 returncode=0,
+                 stdout="0, NVIDIA Test, 24576, [N/A], [N/A], [N/A]\\n",
+             )):
+            devices = __import__("ai.hardware_profile", fromlist=["_nvidia_gpus"])._nvidia_gpus()
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0]["name"], "NVIDIA Test")
+        self.assertEqual(devices[0]["vram_total_gib"], 24.0)
+        self.assertIsNone(devices[0]["vram_used_gib"])
+        self.assertIsNone(devices[0]["vram_free_gib"])
+        self.assertIsNone(devices[0]["utilization_percent"])
+
     def test_detect_hardware_returns_cpu_ram_and_gpu_inventory(self):
         with patch("ai.hardware_profile._cpu_info", return_value={"name": "Test CPU", "physical_cores": 8, "logical_processors": 16}), \
              patch("ai.hardware_profile._system_memory", return_value={"ram_gib": 32, "ram_available_gib": 20, "ram_used_percent": 37}), \
