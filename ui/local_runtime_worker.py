@@ -13,7 +13,8 @@ class LocalRuntimeWorker(QThread):
         self.context_window = context_window
         self.port = port
         self.runtime_mode = runtime_mode
-        self.executable_path = executable_path\n        self.compute_settings = compute_settings or {}
+        self.executable_path = executable_path
+        self.compute_settings = compute_settings or {}
 
     def run(self):
         try:
