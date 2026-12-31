@@ -24,6 +24,24 @@ class RuntimeErrorDetail(RuntimeError):
     pass
 
 
+def _normalize_tensor_split(value):
+    """Validate and canonicalize llama.cpp's comma-separated GPU weights."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) < 2:
+        raise RuntimeErrorDetail("多 GPU 分配比例至少需要两个正数，例如 1,1。")
+    try:
+        values = [float(part) for part in parts]
+    except ValueError as exc:
+        raise RuntimeErrorDetail("多 GPU 分配比例格式无效，请使用例如 1,1 或 3,1。") from exc
+    import math
+    if any(not math.isfinite(number) or number <= 0 for number in values):
+        raise RuntimeErrorDetail("多 GPU 分配比例必须全部为有限的正数，例如 1,1。")
+    return ",".join(format(number, ".15g") for number in values)
+
+
 def _request(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
     return urllib.request.urlopen(req, timeout=timeout)
@@ -187,7 +205,7 @@ class LocalRuntimeManager:
         except Exception:
             return False
 
-    def start_server(self, model_path, model_alias, context_window=8192, port=9931, runtime_mode="managed", executable_path=""):
+    def start_server(self, model_path, model_alias, context_window=8192, port=9931, runtime_mode="managed", executable_path="", compute_settings=None):
         model = Path(model_path).expanduser().resolve() if runtime_mode != "external" else None
         base = f"http://127.0.0.1:{int(port)}"
         if self.process and self.process.poll() is None:
@@ -218,17 +236,30 @@ class LocalRuntimeManager:
         self.last_recommendation = recommendation
         backend = recommendation["backend"]
         effective_context = recommendation["context_window"]
+        compute_settings = compute_settings or {}
+        requested_backend = compute_settings.get("mode", "auto")
+        if requested_backend in ("cpu", "cuda", "vulkan"):
+            backend = requested_backend
+            recommendation["backend"] = backend
+            recommendation["gpu_layers"] = 0 if backend == "cpu" else int(compute_settings.get("gpu_layers", 99))
+            recommendation["reason"] += f" 玩家手动指定后端：{backend}。"
+        elif requested_backend != "auto":
+            raise RuntimeErrorDetail("算力设置中的运行后端无效。")
+        cpu_threads = int(compute_settings.get("cpu_threads", 0) or 0)
+        if cpu_threads < 0 or cpu_threads > 256:
+            raise RuntimeErrorDetail("CPU 线程数必须在 0 到 256 之间。")
+        tensor_split = _normalize_tensor_split(compute_settings.get("tensor_split", ""))
         if runtime_mode == "manual":
             server = Path(executable_path).expanduser().resolve() if executable_path else None
             if not server or not server.is_file() or server.name.casefold() != "llama-server.exe":
                 raise RuntimeErrorDetail("请在本地 AI 管理中选择有效的 llama-server.exe。")
             backend = "manual"
-            recommendation["gpu_layers"] = 99 if recommendation["backend"] in ("cuda", "vulkan") else 0
+            recommendation["gpu_layers"] = (99 if requested_backend == "auto" else int(compute_settings.get("gpu_layers", 99))) if recommendation["backend"] in ("cuda", "vulkan") else 0
         elif runtime_mode == "managed":
             try:
                 server, backend = self._download_runtime(backend)
                 recommendation["backend"] = backend
-                recommendation["gpu_layers"] = 99 if backend in ("cuda", "vulkan") else 0
+                recommendation["gpu_layers"] = (99 if requested_backend == "auto" else int(compute_settings.get("gpu_layers", 99))) if backend in ("cuda", "vulkan") else 0
             except Exception as first_error:
                 if backend == "cpu":
                     raise
@@ -249,6 +280,10 @@ class LocalRuntimeManager:
                 "--ctx-size", str(int(effective_context)),
                 "--n-gpu-layers", str(recommendation["gpu_layers"] if active_backend == backend else (99 if use_gpu else 0)),
             ]
+            if cpu_threads > 0:
+                command.extend(["--threads", str(cpu_threads)])
+            if tensor_split and use_gpu:
+                command.extend(["--tensor-split", tensor_split])
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             log = None
             try:

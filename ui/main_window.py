@@ -142,9 +142,16 @@ class MainWindow(QMainWindow):
                     runtime_port = 80
             except ValueError:
                 runtime_port = 9931
+        compute_settings = {
+            "mode": self.db.get_setting("hardware_compute_mode", "auto") or "auto",
+            "gpu_layers": int(self.db.get_setting("hardware_gpu_layers", "99") or 99),
+            "cpu_threads": int(self.db.get_setting("hardware_cpu_threads", "0") or 0),
+            "tensor_split": self.db.get_setting("hardware_tensor_split", "") or "",
+        }
         self.local_runtime_worker = LocalRuntimeWorker(
             self.local_runtime_manager, model_path, config["model_id"],
-            config.get("context_window", 8192), runtime_port, runtime_mode, executable_path
+            config.get("context_window", 8192), runtime_port, runtime_mode, executable_path,
+            compute_settings
         )
         self.local_runtime_worker.ready.connect(lambda url, mode: self._on_local_runtime_ready(model_id, url, mode))
         self.local_runtime_worker.failed.connect(self._on_local_runtime_failed)
