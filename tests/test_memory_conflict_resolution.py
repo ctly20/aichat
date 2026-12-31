@@ -94,5 +94,28 @@ class MemoryConflictResolutionTests(unittest.TestCase):
         self.assertEqual(item["content"], "有效内容。")
 
 
+    def test_conflict_suggestions_prefer_newer_memory_when_similarity_ties(self):
+        older = self.memory.add(
+            self.world_id, "父亲的承诺", "父亲答应保护主角。", "promise", 7
+        )
+        newer = self.memory.add(
+            self.world_id, "父亲的承诺", "父亲答应保护主角。", "promise", 7
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE memory_entries SET updated_at=? WHERE world_id=? AND memory_id=?",
+                ("2024-01-01T00:00:00+00:00", self.world_id, older),
+            )
+            connection.execute(
+                "UPDATE memory_entries SET updated_at=? WHERE world_id=? AND memory_id=?",
+                ("2025-01-01T00:00:00+00:00", self.world_id, newer),
+            )
+
+        suggestions = self.memory.find_potential_conflicts(
+            self.world_id, "父亲的承诺", "父亲答应保护主角。", "promise"
+        )
+        self.assertEqual(suggestions[0]["memory_id"], newer)
+
+
 if __name__ == "__main__":
     unittest.main()
