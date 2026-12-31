@@ -72,12 +72,54 @@ def _system_memory_gib():
     return _system_memory()["ram_gib"]
 
 
+_CPU_SAMPLE = None
+
+
+def _cpu_utilization():
+    """Best-effort CPU utilization percentage from OS counters."""
+    global _CPU_SAMPLE
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class FILETIME(ctypes.Structure):
+                _fields_ = [("low", ctypes.c_ulong), ("high", ctypes.c_ulong)]
+
+            idle, kernel, user = FILETIME(), FILETIME(), FILETIME()
+            if not ctypes.windll.kernel32.GetSystemTimes(
+                ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)
+            ):
+                return None
+            def ticks(value):
+                return (value.high << 32) | value.low
+            current = (ticks(idle), ticks(kernel), ticks(user))
+        else:
+            stat = Path("/proc/stat")
+            if not stat.is_file():
+                return None
+            values = stat.read_text(errors="ignore").splitlines()[0].split()[1:]
+            numbers = [int(value) for value in values]
+            current = (numbers[3], sum(numbers), sum(numbers[1:]))
+    except (OSError, ValueError, AttributeError):
+        return None
+    previous = _CPU_SAMPLE
+    _CPU_SAMPLE = current
+    if previous is None:
+        return None
+    idle_delta = current[0] - previous[0]
+    total_delta = current[1] - previous[1]
+    if total_delta <= 0 or idle_delta < 0:
+        return None
+    return max(0, min(100, round((1 - idle_delta / total_delta) * 100)))
+
+
 def _cpu_info():
     logical = os.cpu_count()
     info = {
         "name": platform.processor() or platform.machine() or "CPU（型号未识别）",
         "physical_cores": None,
         "logical_processors": logical,
+        "utilization_percent": _cpu_utilization(),
     }
     if os.name == "nt":
         rows = _run_json_command([
@@ -163,10 +205,10 @@ def _windows_display_adapters():
         name = str(row.get("Name") or "").strip()
         if not name:
             continue
-        vendor = "AMD" if re.search(r"AMD|Radeon|ATI", name, re.I) else "Intel" if re.search(r"Intel|Arc|UHD|Iris", name, re.I) else "其他"
-        # NVIDIA is handled by nvidia-smi where full VRAM telemetry is available.
-        if vendor == "NVIDIA" or re.search(r"GeForce|Quadro", name, re.I):
-            continue
+        vendor = ("NVIDIA" if re.search(r"NVIDIA|GeForce|Quadro", name, re.I)
+                  else "AMD" if re.search(r"AMD|Radeon|ATI", name, re.I)
+                  else "Intel" if re.search(r"Intel|Arc|UHD|Iris", name, re.I)
+                  else "其他")
         raw_memory = row.get("AdapterRAM")
         try:
             total = int(raw_memory) if raw_memory is not None else 0
@@ -176,7 +218,7 @@ def _windows_display_adapters():
             "name": name, "vendor": vendor,
             "vram_total_gib": round(total / (1024 ** 3), 2) if total > 0 else None,
             "vram_used_gib": None, "vram_free_gib": None,
-            "utilization_percent": None, "telemetry": "Windows CIM（显存实时数据不可用）",
+            "utilization_percent": None, "telemetry": "Windows CIM（实时显存/利用率不可用，AdapterRAM 仅作参考）",
             "driver_version": str(row.get("DriverVersion") or ""),
         })
     return devices
@@ -187,6 +229,10 @@ def detect_hardware():
     memory = _system_memory()
     nvidia = _nvidia_gpus()
     other = _windows_display_adapters()
+    if nvidia:
+        known = {str(gpu.get("name", "")).casefold() for gpu in nvidia}
+        other = [gpu for gpu in other if gpu.get("vendor") != "NVIDIA"
+                 or str(gpu.get("name", "")).casefold() not in known]
     gpus = nvidia + other
     return {
         "cpu": _cpu_info(),
