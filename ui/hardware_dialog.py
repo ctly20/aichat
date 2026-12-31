@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QFormLayout, QComboBox, QSpinBox, QLineEdit, QMessageBox, QGroupBox
 )
 from ai.hardware_profile import detect_hardware
+from ai.local_runtime import _normalize_tensor_split
 
 
 class HardwareDialog(QDialog):
@@ -85,17 +86,12 @@ class HardwareDialog(QDialog):
         self.tensor_split.setText(self.db.get_setting("hardware_tensor_split", "") or "")
 
     def save_settings(self):
-        split = self.tensor_split.text().strip()
-        if split:
-            parts = split.split(",")
-            try:
-                values = [float(part.strip()) for part in parts]
-            except ValueError:
-                QMessageBox.warning(self, "设置无效", "多 GPU 分配比例必须是逗号分隔的正数，例如 1,1。")
-                return
-            if len(values) < 2 or any(value <= 0 for value in values):
-                QMessageBox.warning(self, "设置无效", "多 GPU 分配比例至少需要两个正数，例如 1,1；不使用多卡分配请留空。")
-                return
+        try:
+            split = _normalize_tensor_split(self.tensor_split.text())
+        except Exception as exc:
+            QMessageBox.warning(self, "设置无效", str(exc))
+            return
+        self.tensor_split.setText(split)
         self.db.set_setting("hardware_compute_mode", self.mode.currentData())
         self.db.set_setting("hardware_gpu_layers", self.gpu_layers.value())
         self.db.set_setting("hardware_cpu_threads", self.cpu_threads.value())
