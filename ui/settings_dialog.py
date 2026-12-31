@@ -22,7 +22,7 @@ class SettingsDialog(QDialog):
         local = QPushButton("本地 AI 管理 · 多模型配置")
         local.clicked.connect(lambda: self.open_dialog(ModelDialog(self.db, self, local_only=True)))
         hardware = QPushButton("硬件检测与算力管理 · CPU / GPU")
-        hardware.clicked.connect(lambda: self.open_dialog(HardwareDialog(self)))
+        hardware.clicked.connect(lambda: self.open_dialog(HardwareDialog(self.db, self)))
         lore = QPushButton("世界观管理")
         lore.clicked.connect(lambda: self.open_dialog(LoreDialog(self.db, self.world_id, self)))
         plugins = QPushButton("插件管理 · 深度人物卡")
