@@ -55,6 +55,13 @@ class HardwareRecommendationTests(unittest.TestCase):
         self.assertEqual(result["backend"], "vulkan")
         self.assertEqual(result["gpu_layers"], 99)
 
+    def test_amd_adapter_with_vram_telemetry_never_selects_cuda(self):
+        model = self.make_model(512)
+        profile = {"ram_gib": 32, "gpus": [{"name": "AMD Radeon", "vendor": "AMD", "vram_free_gib": 16}], "vulkan_available": False}
+        result = recommend_runtime(model, 8192, profile)
+        self.assertEqual(result["backend"], "cpu")
+        self.assertEqual(result["gpu_layers"], 0)
+
     def test_no_vulkan_falls_back_to_cpu_even_if_adapter_is_identified(self):
         model = self.make_model(512)
         profile = {"ram_gib": 16, "gpus": [{"name": "AMD Radeon", "vendor": "AMD"}], "vulkan_available": False}
