@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ui.model_dialog import validate_local_model_selection
+from ui.model_dialog import recover_local_model_selection, validate_local_model_selection
 
 
 class LocalModelSelectionTests(unittest.TestCase):
@@ -30,6 +30,35 @@ class LocalModelSelectionTests(unittest.TestCase):
             self.assertEqual(
                 validate_local_model_selection("model", str(path), "managed"),
                 str(path.resolve()),
+            )
+
+
+    def test_missing_saved_path_recovers_unique_matching_library_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Qwen3.5-4B-4bit.gguf"
+            path.write_bytes(b"GGUF")
+            available = [{"name": path.stem, "path": str(path)}]
+            recovered = recover_local_model_selection(
+                "Qwen3.5-4B-4bit", r"F:\\old-models\\Qwen3.5-4B-4bit.gguf", available
+            )
+            self.assertEqual(recovered, str(path.resolve()))
+            self.assertEqual(
+                validate_local_model_selection("Qwen3.5-4B-4bit", recovered, "managed"),
+                str(path.resolve()),
+            )
+
+    def test_missing_path_is_not_guessed_when_duplicate_model_files_exist(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / "one" / "model.gguf"
+            second = Path(directory) / "two" / "model.gguf"
+            first.parent.mkdir()
+            second.parent.mkdir()
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            available = [{"path": str(first)}, {"path": str(second)}]
+            self.assertEqual(
+                recover_local_model_selection("model", None, available),
+                "",
             )
 
 

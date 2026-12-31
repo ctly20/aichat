@@ -52,6 +52,42 @@ def validate_local_model_selection(model_id, selected_model_path, runtime_mode):
     return str(path.resolve())
 
 
+def recover_local_model_selection(model_id, selected_model_path, available_models):
+    """Recover a moved/missing saved path only when one exact GGUF filename matches."""
+    if selected_model_path:
+        current = Path(str(selected_model_path)).expanduser()
+        try:
+            if current.is_file() and current.suffix.casefold() == ".gguf":
+                return str(current.resolve())
+        except OSError:
+            pass
+
+    expected = Path(str(model_id or "")).stem.casefold()
+    if not expected:
+        return selected_model_path or ""
+
+    matches = {}
+    for model in available_models or []:
+        if not isinstance(model, dict):
+            continue
+        raw_path = model.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            continue
+        candidate = Path(raw_path).expanduser()
+        try:
+            if (candidate.is_file() and candidate.suffix.casefold() == ".gguf"
+                    and candidate.stem.casefold() == expected):
+                resolved = str(candidate.resolve())
+                matches[resolved.casefold()] = resolved
+        except OSError:
+            continue
+
+    # Never guess when multiple folders contain identically named GGUF files.
+    if len(matches) == 1:
+        return next(iter(matches.values()))
+    return selected_model_path or ""
+
+
 def parse_imported_model_configs(data, local_only=False):
     """Validate an entire model-config import before any records are persisted."""
     if isinstance(data, dict):
@@ -253,6 +289,14 @@ class ModelDialog(QDialog):
             self.scan_local_models()
         except Exception as e: QMessageBox.warning(self,"文件夹设置失败",str(e))
 
+    def _scanned_local_models(self):
+        if not self.local_only:
+            return []
+        return [
+            data for index in range(self.file_models.count())
+            if isinstance((data := self.file_models.item(index).data(Qt.UserRole)), dict)
+        ]
+
     def scan_local_models(self):
         if not self.local_only: return
         folder=model_directory(self.db)
@@ -333,7 +377,12 @@ class ModelDialog(QDialog):
         mid=current.data(Qt.UserRole); cfg=self.db.get_model_config(mid)
         if not cfg: return
         self.current_id=mid; self.name.setText(cfg['display_name']); self.base.setText(cfg['base_url'])
-        self.model.setText(cfg['model_id']); self.selected_model_path=self.db.get_setting('local_model_path_'+mid, '') or None; self.key.clear()
+        self.model.setText(cfg['model_id'])
+        saved_path = self.db.get_setting('local_model_path_'+mid, '') or None
+        self.selected_model_path = recover_local_model_selection(
+            cfg['model_id'], saved_path, self._scanned_local_models()
+        ) or None
+        self.key.clear()
         idx=self.provider.findData(cfg.get("provider","openai_compatible"))
         if idx>=0: self.provider.setCurrentIndex(idx)
         mode=self.db.get_setting("llama_runtime_mode_"+mid,"managed")
@@ -362,6 +411,9 @@ class ModelDialog(QDialog):
             runtime_mode = self.runtime_mode.currentData()
             saved_model_path = ""
             if self.provider.currentData() == "local_llama_cpp":
+                self.selected_model_path = recover_local_model_selection(
+                    cfg["model_id"], self.selected_model_path, self._scanned_local_models()
+                ) or None
                 saved_model_path = validate_local_model_selection(
                     cfg["model_id"], self.selected_model_path, runtime_mode
                 )
