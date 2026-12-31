@@ -58,5 +58,64 @@ class MemoryConflictResolutionTests(unittest.TestCase):
         self.assertEqual(self.memory.list(self.world_id)[0]["memory_id"], memory_id)
 
 
+    def test_supersede_rejects_non_array_ids_without_archiving(self):
+        old_id = self.memory.add(
+            self.world_id, "原始事实", "父亲仍在书房。", "event"
+        )
+        with self.assertRaisesRegex(ValueError, "待替换记忆 ID"):
+            self.memory.supersede(
+                self.world_id, old_id, "新事实", "父亲去了地下室。"
+            )
+        self.assertTrue(self.memory.list(self.world_id)[0]["active"])
+        self.assertEqual(len(self.memory.list(self.world_id)), 1)
+
+    def test_supersede_rejects_malformed_tags_without_archiving(self):
+        old_id = self.memory.add(
+            self.world_id, "原始事实", "父亲仍在书房。", "event"
+        )
+        with self.assertRaisesRegex(ValueError, "记忆标签"):
+            self.memory.supersede(
+                self.world_id, [old_id], "新事实", "父亲去了地下室。",
+                tags="地下室",
+            )
+        self.assertTrue(self.memory.list(self.world_id)[0]["active"])
+        self.assertEqual(len(self.memory.list(self.world_id)), 1)
+
+    def test_update_rejects_empty_title_and_content(self):
+        memory_id = self.memory.add(
+            self.world_id, "有效标题", "有效内容。", "event"
+        )
+        with self.assertRaisesRegex(ValueError, "标题不能为空"):
+            self.memory.update(self.world_id, memory_id, title="   ")
+        with self.assertRaisesRegex(ValueError, "内容不能为空"):
+            self.memory.update(self.world_id, memory_id, content="   ")
+        item = self.memory.list(self.world_id)[0]
+        self.assertEqual(item["title"], "有效标题")
+        self.assertEqual(item["content"], "有效内容。")
+
+
+    def test_conflict_suggestions_prefer_newer_memory_when_similarity_ties(self):
+        older = self.memory.add(
+            self.world_id, "父亲的承诺", "父亲答应保护主角，约定甲。", "promise", 7
+        )
+        newer = self.memory.add(
+            self.world_id, "父亲的承诺", "父亲答应保护主角，约定乙。", "promise", 7
+        )
+        with self.db.connect() as connection:
+            connection.execute(
+                "UPDATE memory_entries SET updated_at=? WHERE world_id=? AND memory_id=?",
+                ("2024-01-01T00:00:00+00:00", self.world_id, older),
+            )
+            connection.execute(
+                "UPDATE memory_entries SET updated_at=? WHERE world_id=? AND memory_id=?",
+                ("2025-01-01T00:00:00+00:00", self.world_id, newer),
+            )
+
+        suggestions = self.memory.find_potential_conflicts(
+            self.world_id, "父亲的承诺", "父亲答应保护主角。", "promise"
+        )
+        self.assertEqual(suggestions[0]["memory_id"], newer)
+
+
 if __name__ == "__main__":
     unittest.main()
