@@ -264,7 +264,7 @@ class LongTermMemory:
             score = overlap * 0.7 + title_overlap * 0.3
             if score >= 0.12:
                 candidates.append((score, item))
-        candidates.sort(key=lambda pair: (-pair[0], pair[1]["updated_at"]), reverse=False)
+        candidates.sort(key=lambda pair: (pair[0], pair[1]["updated_at"]), reverse=True)
         return [
             {**item, "similarity": round(score, 3)}
             for score, item in candidates[:max(0, int(limit))]
