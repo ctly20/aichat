@@ -149,8 +149,12 @@ class LongTermMemory:
             values["category"] = "event"
         if "title" in values:
             values["title"] = str(values["title"]).strip()
+            if not values["title"]:
+                raise ValueError("记忆标题不能为空")
         if "content" in values:
             values["content"] = str(values["content"]).strip()
+            if not values["content"]:
+                raise ValueError("记忆内容不能为空")
         if "importance" in values:
             values["importance"] = max(1, min(10, int(values["importance"])))
         for key in ("pinned", "active"):
@@ -275,15 +279,22 @@ class LongTermMemory:
         Old records remain available in the archive. This operation is explicit:
         semantic similarity alone never authorizes deletion or replacement.
         """
-        old_ids = list(dict.fromkeys(str(value) for value in (old_memory_ids or [])))
+        old_ids = self._normalize_string_list(
+            old_memory_ids, "待替换记忆 ID", max_items=500, max_length=128
+        )
         title = str(title or "").strip()
         content = str(content or "").strip()
         if not title or not content:
             raise ValueError("新记忆标题和内容不能为空")
-        if category not in self.CATEGORIES:
+        if not isinstance(category, str) or category not in self.CATEGORIES:
             category = "event"
-        importance = max(1, min(10, int(importance)))
-        clean_tags = [str(value).strip() for value in (tags or []) if str(value).strip()]
+        try:
+            importance = max(1, min(10, int(importance)))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("记忆重要度必须是 1 到 10 的整数") from exc
+        clean_tags = self._normalize_string_list(
+            tags, "记忆标签", max_items=30, max_length=80
+        )
         now = now_iso()
         memory_id = "mem_" + uuid.uuid4().hex[:12]
         with self.db.connect() as c:
