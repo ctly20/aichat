@@ -218,6 +218,23 @@ class LocalRuntimeManager:
         self.last_recommendation = recommendation
         backend = recommendation["backend"]
         effective_context = recommendation["context_window"]
+        compute_settings = compute_settings or {}
+        requested_backend = compute_settings.get("mode", "auto")
+        if requested_backend in ("cpu", "cuda", "vulkan"):
+            backend = requested_backend
+            recommendation["backend"] = backend
+            recommendation["gpu_layers"] = 0 if backend == "cpu" else int(compute_settings.get("gpu_layers", 99))
+            recommendation["reason"] += f" 玩家手动指定后端：{backend}。"
+        elif requested_backend != "auto":
+            raise RuntimeErrorDetail("算力设置中的运行后端无效。")
+        cpu_threads = int(compute_settings.get("cpu_threads", 0) or 0)
+        if cpu_threads < 0 or cpu_threads > 256:
+            raise RuntimeErrorDetail("CPU 线程数必须在 0 到 256 之间。")
+        tensor_split = str(compute_settings.get("tensor_split", "") or "").strip()
+        if tensor_split:
+            import re
+            if not re.fullmatch(r"\d+(?:\.\d+)?(?:,\d+(?:\.\d+)?)+", tensor_split):
+                raise RuntimeErrorDetail("多 GPU 分配比例格式无效，请使用例如 1,1 或 3,1。")
         if runtime_mode == "manual":
             server = Path(executable_path).expanduser().resolve() if executable_path else None
             if not server or not server.is_file() or server.name.casefold() != "llama-server.exe":
@@ -249,6 +266,10 @@ class LocalRuntimeManager:
                 "--ctx-size", str(int(effective_context)),
                 "--n-gpu-layers", str(recommendation["gpu_layers"] if active_backend == backend else (99 if use_gpu else 0)),
             ]
+            if cpu_threads > 0:
+                command.extend(["--threads", str(cpu_threads)])
+            if tensor_split and use_gpu:
+                command.extend(["--tensor-split", tensor_split])
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             log = None
             try:
