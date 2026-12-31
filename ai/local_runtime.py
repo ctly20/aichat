@@ -24,6 +24,24 @@ class RuntimeErrorDetail(RuntimeError):
     pass
 
 
+def _normalize_tensor_split(value):
+    """Validate and canonicalize llama.cpp's comma-separated GPU weights."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parts = [part.strip() for part in raw.split(",")]
+    if len(parts) < 2:
+        raise RuntimeErrorDetail("多 GPU 分配比例至少需要两个正数，例如 1,1。")
+    try:
+        values = [float(part) for part in parts]
+    except ValueError as exc:
+        raise RuntimeErrorDetail("多 GPU 分配比例格式无效，请使用例如 1,1 或 3,1。") from exc
+    import math
+    if any(not math.isfinite(number) or number <= 0 for number in values):
+        raise RuntimeErrorDetail("多 GPU 分配比例必须全部为有限的正数，例如 1,1。")
+    return ",".join(format(number, ".15g") for number in values)
+
+
 def _request(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
     return urllib.request.urlopen(req, timeout=timeout)
@@ -230,11 +248,7 @@ class LocalRuntimeManager:
         cpu_threads = int(compute_settings.get("cpu_threads", 0) or 0)
         if cpu_threads < 0 or cpu_threads > 256:
             raise RuntimeErrorDetail("CPU 线程数必须在 0 到 256 之间。")
-        tensor_split = str(compute_settings.get("tensor_split", "") or "").strip()
-        if tensor_split:
-            import re
-            if not re.fullmatch(r"\d+(?:\.\d+)?(?:,\d+(?:\.\d+)?)+", tensor_split):
-                raise RuntimeErrorDetail("多 GPU 分配比例格式无效，请使用例如 1,1 或 3,1。")
+        tensor_split = _normalize_tensor_split(compute_settings.get("tensor_split", ""))
         if runtime_mode == "manual":
             server = Path(executable_path).expanduser().resolve() if executable_path else None
             if not server or not server.is_file() or server.name.casefold() != "llama-server.exe":
