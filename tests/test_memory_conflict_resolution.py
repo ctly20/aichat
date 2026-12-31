@@ -96,10 +96,10 @@ class MemoryConflictResolutionTests(unittest.TestCase):
 
     def test_conflict_suggestions_prefer_newer_memory_when_similarity_ties(self):
         older = self.memory.add(
-            self.world_id, "父亲的承诺", "父亲答应保护主角。", "promise", 7
+            self.world_id, "父亲的承诺", "父亲答应保护主角，约定甲。", "promise", 7
         )
         newer = self.memory.add(
-            self.world_id, "父亲的承诺", "父亲答应保护主角。", "promise", 7
+            self.world_id, "父亲的承诺", "父亲答应保护主角，约定乙。", "promise", 7
         )
         with self.db.connect() as connection:
             connection.execute(
